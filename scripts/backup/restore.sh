@@ -1,42 +1,60 @@
 #!/usr/bin/env bash
 # D-01 restore + verification into a DISPOSABLE, EMPTY database. Never restores over a live one.
 #
-#   restore.sh --backup-dir DIR --identity FILE --target-url URL [--kyc-dir DIR]
+#   restore.sh --backup-dir DIR --identity FILE --target-url URL [--kyc-dir DIR] [--allowed-signers FILE]
+#   restore.sh --backup-dir DIR --verify-only [--allowed-signers FILE]
 #
-#   --backup-dir   one backup set: <staging>/<id>, or a copy downloaded with rclone
-#   --identity     the age PRIVATE identity file (kept offline; never stored on the server)
-#   --target-url   libpq URL of the empty target database
-#   --kyc-dir      scratch directory for the extracted KYC files (default: a temp dir, removed)
+#   --backup-dir       one SIGNED backup set in a directory named after its id (<...>/<id>)
+#   --identity         the age PRIVATE identity file (kept offline; never stored on the server)
+#   --target-url       libpq URL of the empty target database
+#   --kyc-dir          scratch directory for the extracted KYC files (default: a temp dir, removed)
+#   --allowed-signers  trusted PUBLIC signing keys (default: allowed_signers next to this script)
+#   --verify-only      run step 0 only (signature, file set, hashes, set id); no decrypt, no database
 #   RESTORE_SOURCE_URL (or DATABASE_URL / BACKUP_DATABASE_URL) names the production source; the
 #   target must not be that database.
 #
-# Steps: verify the SHA-256 of every encrypted artifact -> decrypt the manifest -> refuse a
-# non-empty or source-equal target -> pg_restore (streamed through age, single transaction) ->
-# recompute row counts of every table and the md5 checksums of the money tables on the restored
-# database -> compare with the manifest -> extract the KYC archive and verify every file's SHA-256.
-# Any mismatch exits non-zero (3 = database mismatch, 4 = KYC mismatch, 2 = unsafe target).
+# Steps: 0. before any decrypt or database access, verify the off-server signature of SHA256SUMS
+# (D-02), the exact file set, the SHA-256 of every artifact and that SET_ID equals the directory ->
+# decrypt the manifest, whose id must equal SET_ID -> refuse a non-empty or source-equal target ->
+# pg_restore (streamed through age, single transaction) -> recompute row counts of every table and
+# the md5 checksums of the money tables on the restored database -> compare with the manifest ->
+# extract the KYC archive and verify every file's SHA-256. Any failure exits non-zero:
+# 5 = set not authentic or not complete (unsigned, no trusted signer, bad signature, malformed list,
+# extra or missing file, set id mismatch), 3 = artifact hash, identity or database mismatch,
+# 4 = KYC mismatch, 2 = unsafe target, 64 = usage.
 set -Eeuo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "$here/lib/common.sh"
 
-backup_dir="" identity="" target_url="" kyc_dir=""
+backup_dir="" identity="" target_url="" kyc_dir="" allowed_signers="$here/allowed_signers" verify_only=false
 while [ $# -gt 0 ]; do
   case $1 in
     --backup-dir) backup_dir=${2:-}; shift 2 ;;
     --identity) identity=${2:-}; shift 2 ;;
     --target-url) target_url=${2:-}; shift 2 ;;
     --kyc-dir) kyc_dir=${2:-}; shift 2 ;;
-    -h | --help) sed -n '2,19p' "$0"; exit 0 ;;
+    --allowed-signers) allowed_signers=${2:-}; shift 2 ;;
+    --verify-only) verify_only=true; shift ;;
+    -h | --help) sed -n '2,24p' "$0"; exit 0 ;;
     *) EXIT_CODE=64 die restore.usage reason="unknown argument $1" ;;
   esac
 done
 [ -d "$backup_dir" ] || EXIT_CODE=64 die restore.usage reason="--backup-dir is not a directory"
-[ -r "$identity" ] || EXIT_CODE=64 die restore.usage reason="--identity is not a readable file"
-[ -n "$target_url" ] || EXIT_CODE=64 die restore.usage reason="--target-url is required"
-for file in db.dump.age manifest.json.age SHA256SUMS; do
-  [ -f "$backup_dir/$file" ] || EXIT_CODE=64 die restore.usage reason="$file is missing from the backup set"
-done
+[ -n "$allowed_signers" ] || EXIT_CODE=64 die restore.usage reason="--allowed-signers needs a file"
+if [ "$verify_only" = false ]; then
+  [ -r "$identity" ] || EXIT_CODE=64 die restore.usage reason="--identity is not a readable file"
+  [ -n "$target_url" ] || EXIT_CODE=64 die restore.usage reason="--target-url is required"
+fi
+
+# --- 0. Authenticity and completeness of the set (D-02), before any decrypt or database access --
+require_set_list "$backup_dir" restore
+verify_set_signature "$backup_dir" "$allowed_signers" restore
+check_backup_set "$backup_dir" restore
+release_set_list # the private copy of the list; the cleanup trap below replaces its EXIT trap
+log INFO restore.set_verified id="$BACKUP_SET_ID" signer="$SET_SIGNER"
+[ "$verify_only" = false ] || exit 0
+
 source_url=${RESTORE_SOURCE_URL:-${BACKUP_DATABASE_URL:-${DATABASE_URL:-}}}
 started=$(date +%s)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/prop-venturas-restore.XXXXXX")
@@ -51,12 +69,13 @@ phase() { # name -> logs the duration of the phase that just ended
 }
 target_psql() { psql "$target_url" -X -q -A -t -P pager=off -v ON_ERROR_STOP=1 -c "$1"; }
 
-# --- 1. Integrity of the encrypted artifacts, then the manifest ---------------------------------
-(cd "$backup_dir" && sha256sum --check --strict --quiet SHA256SUMS) || EXIT_CODE=3 die restore.artifact_checksum_mismatch
+# --- 1. The manifest (the artifacts' hashes were verified in step 0) ----------------------------
 phase artifacts_verified
 manifest=$(age -d -i "$identity" "$backup_dir/manifest.json.age") || EXIT_CODE=3 die restore.decrypt_failed reason="manifest could not be decrypted with this identity"
 jq -e '.format == 1 and .tables and .checksums and .kyc' <<<"$manifest" >/dev/null || EXIT_CODE=3 die restore.manifest_invalid
 backup_id=$(jq -r .id <<<"$manifest")
+[ "$backup_id" = "$BACKUP_SET_ID" ] ||
+  EXIT_CODE=5 die restore.set_id_mismatch reason="the manifest id differs from SET_ID" set_id="$BACKUP_SET_ID"
 log INFO restore.started id="$backup_id" backup_created="$(jq -r .createdAt <<<"$manifest")"
 
 # --- 2. The target must be a different, empty database -----------------------------------------

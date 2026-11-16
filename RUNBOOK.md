@@ -142,9 +142,11 @@ Targets (D-27): RPO ≤ 5 min for the database (managed PITR) and ≤ 24 h for K
 Restores one backup set into a new, **empty** database and proves it (row counts of every table, money-table checksums, every KYC file's SHA-256). Details and exit codes: [backup-restore.md › Restore and verification](docs/08-infrastructure/backup-restore.md#restore-and-verification).
 
 ```bash
-dc exec backup ls /backups                             # local sets, newest last (YYYYMMDDTHHMMSSZ)
-# Older or lost locally: rclone copy backup:<bucket>/<path>/<id> /srv/prop-venturas-restore/set (mount it
-# at /sets and use --backup-dir /sets below).
+dc exec backup ls /backups                             # set ids, newest last (YYYYMMDDTHHMMSSZ)
+# /backups/<id> is the server's own UNSIGNED copy: restore.sh refuses it (exit 5). Restore the SIGNED
+# copy from B2, in a folder named after its id (if it is not signed yet, a key holder signs it first
+# with sign-set.sh, see backup-restore.md › Signing):
+rclone copy backup:<bucket>/<path>/<id> /srv/prop-venturas-restore/sets/<id>
 
 # The private age identity comes from escrow onto a tmpfs, readable only by uid 1000 (the backup
 # user); the target URL goes in a file there too, so neither lands in shell history.
@@ -155,15 +157,16 @@ sudo install -m 0400 /dev/stdin /run/prop-venturas-restore/target-url   # paste 
 # KYC files go to a mounted directory: the service's own /tmp is a 64 MB tmpfs.
 dc run --rm --no-deps \
   -v /run/prop-venturas-restore:/run/prop-venturas-restore:ro -v /srv/prop-venturas-restore/kyc:/restore/kyc \
+  -v /srv/prop-venturas-restore/sets:/sets:ro \
   backup /opt/prop-venturas/backup/restore.sh \
-  --backup-dir /backups/<id> \
+  --backup-dir /sets/<id> \
   --identity /run/prop-venturas-restore/prop-venturas-backup.key \
   --target-url "$(sudo cat /run/prop-venturas-restore/target-url)" \
   --kyc-dir /restore/kyc/<id>
 sudo rm -rf /run/prop-venturas-restore                       # the identity never stays on the server
 ```
 
-The service passes its own `DATABASE_URL` as the source, so the live database is refused (exit 2), as is any non-empty target. Exit 3 = artifact checksum, identity or restored-data mismatch (a forged manifest is caught here); 4 = KYC mismatch. Anything but `restore.completed` (exit 0) is a failed restore: do not cut over.
+The service passes its own `DATABASE_URL` as the source, so the live database is refused (exit 2), as is any non-empty target. Exit 5 = unsigned, untrusted signer, incomplete set or id mismatch; a key holder signs the set first (`sign-set.sh`); never bypass. Exit 3 = artifact checksum, identity or restored-data mismatch (a forged manifest is caught here); 4 = KYC mismatch. Anything but `restore.completed` (exit 0) is a failed restore: do not cut over.
 
 **Cut over** (database lost): [backup-restore.md › Full recovery](docs/08-infrastructure/backup-restore.md#full-recovery-from-a-backup-set-database-lost-rto--4-h) steps 4–7: KYC files into the `kyc-data` volume (uid 1000, mode 0700), `DATABASE_URL` → the restored database, application keys from escrow, `dc up -d`, reconcile the gap since the backup with the payment provider before opening traffic.
 

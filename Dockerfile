@@ -105,8 +105,9 @@ CMD ["node", "dist/migrations/cli.js"]
 # ---------------------------------------------------------------------------------------------
 # Alpine, not the postgres image (its gosu helper carries HIGH/CRITICAL CVEs, DV-06). pg_dump 17
 # matches the managed PostgreSQL 17 (D-16). `age` encrypts to public keys only: the private
-# identity never exists on the server. uid 1000 equals the API's `node` user, which owns the KYC
-# volume (mode 0700) that this service mounts read-only.
+# identity never exists on the server. `ssh-keygen` verifies the off-server signature of each set
+# before a restore (D-02); no signing key exists in the image. uid 1000 equals the API's `node`
+# user, which owns the KYC volume (mode 0700) that this service mounts read-only.
 FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS backup
 RUN apk add --no-cache \
       bash=5.3.9-r1 \
@@ -116,6 +117,7 @@ RUN apk add --no-cache \
       tar=1.35-r5 \
       postgresql17-client=17.11-r0 \
       age=1.3.2-r1 \
+      openssh-keygen=10.3_p1-r2 \
       rclone=1.75.2-r0 \
     && addgroup -g 1000 backup \
     && adduser -D -H -u 1000 -G backup -s /sbin/nologin backup \

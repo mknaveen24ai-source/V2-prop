@@ -17,7 +17,8 @@
 # Consistency: a REPEATABLE READ transaction exports a snapshot; pg_dump --snapshot and the
 # per-table row counts and checksums all read that exact snapshot, so the manifest describes the
 # dump bit for bit. The dump is streamed through age: no plaintext dump touches the disk.
-# Layout of a set: <id>/{db.dump.age, kyc.tar.age, manifest.json.age, SHA256SUMS}.
+# Layout of a set: <id>/{db.dump.age, kyc.tar.age, manifest.json.age, SET_ID, SHA256SUMS}; the
+# off-server signer later adds SHA256SUMS.sig (D-02, sign-set.sh).
 set -Eeuo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
@@ -154,7 +155,9 @@ jq -n --arg id "$id" --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg snapsh
              systemIdentifier: (if $sysid == "" then null else $sysid end), snapshot: $snapshot},
     tables: $verification.tables, checksums: $verification.checksums, kyc: $kyc, retention: $retention}' |
   age "${age_args[@]}" >"$work/manifest.json.age"
-(cd "$work" && sha256sum ./*.age | sed 's# \./# #') >"$work/SHA256SUMS"
+# SET_ID + SHA256SUMS (D-02). No signing key exists here: the set stays unsigned until the
+# off-server signer (sign-set.sh) adds SHA256SUMS.sig, and restore.sh refuses it until then.
+seal_backup_set "$work" "$id"
 chmod 0600 "$work"/*
 mv "$work" "$staging/$id"
 work=""

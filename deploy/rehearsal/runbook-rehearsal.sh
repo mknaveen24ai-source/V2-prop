@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # L-05 runbook rehearsal, local only. Runs the RUNBOOK.md procedures, in the order an operator
 # would, against a disposable copy of docker-compose.prod.yml: deploy the previous release, deploy
-# the current one (its migrations apply), back up now, restore into a disposable database (and the
-# refusal cases), roll back with --no-deps, roll forward, check migrations, rotate keys, scale,
-# restart the Engine, the provider egress checks. Every RUNBOOK command is printed (`$ ...`, URL
+# the current one (its migrations apply), back up now, sign the set off the server with a drill
+# key, restore into a disposable database (and the refusal cases), roll back with --no-deps, roll
+# forward, check migrations, rotate keys, scale, restart the Engine, the provider egress checks. Every RUNBOOK command is printed (`$ ...`, URL
 # credentials masked) before it runs. Removes the stack, its volumes and the restore database on
 # exit; the built images stay (tags: the two release shas).
 #   deploy/rehearsal/runbook-rehearsal.sh            # current release = the working tree
@@ -172,6 +172,25 @@ backup_id=$(dc exec -T backup ls -1 /backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | 
 echo "newest set: $backup_id"
 
 echo
+echo "#### Sign the set off the server (backup-restore.md › Signing, D-02)"
+# The server holds no signing key, so its set is unsigned. A throwaway drill key plays a key
+# holder's agent-held key; the image's ssh-keygen is used only as a tool here, never on a server.
+# Sets are copied into directories named after their id: restore.sh requires SET_ID = directory.
+signer_image="prop-venturas/backup:$current"
+docker run --rm --entrypoint ssh-keygen -v "$secure:/k" "$signer_image" \
+  -q -t ed25519 -N '' -C rehearsal-drill-signer -f /k/drill-signer
+printf 'rehearsal@prop-venturas namespaces="prop-venturas-backup" %s\n' \
+  "$(cut -d' ' -f1,2 "$secure/drill-signer.pub")" >"$secure/allowed_signers"
+sign_set() { # set-path-under-/sets log-name: the off-server signer
+  docker run --rm --entrypoint /opt/prop-venturas/backup/sign-set.sh -v "$secure:/k" -v "$work/sets:/sets" \
+    "$signer_image" --backup-dir "/sets/$1" --key /k/drill-signer --log "/k/$2"
+}
+mkdir -p "$work/sets/signed" "$work/sets/tampered" "$work/sets/forged" "$work/sets/forged-signed" "$work/restored-kyc"
+dc cp "backup:/backups/$backup_id" "$work/sets/signed/$backup_id" >/dev/null
+expect_exit 0 "sign the set off the server" sign_set "signed/$backup_id" signing.log
+expect_exit 5 "the signer refuses an already signed set" sign_set "signed/$backup_id" signing.log
+
+echo
 echo "#### Restore (RUNBOOK › Restore the database › A) into a disposable database"
 restore_password=$(openssl rand -hex 16)
 docker run -d --rm --name "$restore_pg" --network "${project}_internal" \
@@ -180,36 +199,49 @@ for _ in $(seq 1 40); do docker exec "$restore_pg" pg_isready -U postgres -q 2>/
 for database in restore_check forged tampered; do docker exec "$restore_pg" createdb -U postgres "$database"; done
 target() { printf 'postgresql://postgres:%s@%s:5432/%s' "$restore_password" "$restore_pg" "$1"; }
 restore() { # backup-dir identity target-url kyc-subdir: the RUNBOOK restore command
-  # KYC files go to a mounted directory: the service's /tmp is a 64 MB tmpfs.
+  # KYC files go to a mounted directory: the service's /tmp is a 64 MB tmpfs. The drill's trusted
+  # keys replace the committed allowed_signers, which holds no key until the founder adds them.
   rb dc run --rm --no-deps -v "$secure:/run/prop-venturas-restore:ro" -v "$work/sets:/sets:ro" \
     -v "$work/restored-kyc:/restore/kyc" backup /opt/prop-venturas/backup/restore.sh \
-    --backup-dir "$1" --identity "$2" --target-url "$3" --kyc-dir "/restore/kyc/$4"
+    --backup-dir "$1" --identity "$2" --target-url "$3" --kyc-dir "/restore/kyc/$4" \
+    --allowed-signers "${restore_signers:-/run/prop-venturas-restore/allowed_signers}"
 }
-mkdir -p "$work/sets" "$work/restored-kyc"
+identity=/run/prop-venturas-restore/prop-venturas-backup.key
+echo "== refused before any decrypt or database access (D-02, exit 5)"
+expect_exit 5 "refuses the server's unsigned set" restore "/backups/$backup_id" "$identity" "$(target restore_check)" unsigned
+restore_signers=/opt/prop-venturas/backup/allowed_signers \
+  expect_exit 5 "refuses while the committed allowed_signers holds no key" restore "/sets/signed/$backup_id" "$identity" "$(target restore_check)" committed
 started=$(date +%s)
-expect_exit 0 "restore into an empty database" restore "/backups/$backup_id" /run/prop-venturas-restore/prop-venturas-backup.key "$(target restore_check)" check
+expect_exit 0 "restore a signed set into an empty database" restore "/sets/signed/$backup_id" "$identity" "$(target restore_check)" check
 echo "restore wall time: $(($(date +%s) - started))s"
 
 echo "== refusal cases"
-expect_exit 2 "refuses a non-empty target" restore "/backups/$backup_id" /run/prop-venturas-restore/prop-venturas-backup.key "$(target restore_check)" nonempty
-expect_exit 2 "refuses the source database" restore "/backups/$backup_id" /run/prop-venturas-restore/prop-venturas-backup.key "$(env_get DATABASE_URL)" source
+expect_exit 2 "refuses a non-empty target" restore "/sets/signed/$backup_id" "$identity" "$(target restore_check)" nonempty
+expect_exit 2 "refuses the source database" restore "/sets/signed/$backup_id" "$identity" "$(env_get DATABASE_URL)" source
 docker run --rm --entrypoint age-keygen "prop-venturas/backup:$current" >"$secure/wrong.key" 2>/dev/null
-expect_exit 3 "refuses a wrong identity" restore "/backups/$backup_id" /run/prop-venturas-restore/wrong.key "$(target tampered)" wrong
-dc cp "backup:/backups/$backup_id" "$work/sets/tampered" >/dev/null
-byte=$(od -An -tu1 -j 4096 -N 1 "$work/sets/tampered/db.dump.age" | tr -d ' ')
+expect_exit 3 "refuses a wrong identity" restore "/sets/signed/$backup_id" /run/prop-venturas-restore/wrong.key "$(target tampered)" wrong
+cp -a "$work/sets/signed/$backup_id" "$work/sets/tampered/$backup_id"
+tampered_dump="$work/sets/tampered/$backup_id/db.dump.age"
+byte=$(od -An -tu1 -j 4096 -N 1 "$tampered_dump" | tr -d ' ')
 printf "\\$(printf '%03o' $(((byte + 1) % 256)))" |
-  dd of="$work/sets/tampered/db.dump.age" bs=1 seek=4096 conv=notrunc status=none
-expect_exit 3 "refuses a tampered dump" restore /sets/tampered /run/prop-venturas-restore/prop-venturas-backup.key "$(target tampered)" tampered
+  dd of="$tampered_dump" bs=1 seek=4096 conv=notrunc status=none
+expect_exit 3 "refuses a tampered dump (hash mismatch)" restore "/sets/tampered/$backup_id" "$identity" "$(target tampered)" tampered
 # A forged manifest: anyone holding the PUBLIC recipient can encrypt one and rewrite SHA256SUMS.
-# The restore must still catch it, because it compares the restored data, not the artifacts.
-dc cp "backup:/backups/$backup_id" "$work/sets/forged" >/dev/null
-docker run --rm --entrypoint bash -v "$secure:/k:ro" -v "$work/sets/forged:/set" "prop-venturas/backup:$current" -c '
+# Without a trusted signing key the old signature no longer matches: refused before decrypting.
+cp -a "$work/sets/signed/$backup_id" "$work/sets/forged/$backup_id"
+docker run --rm --entrypoint bash -v "$secure:/k:ro" -v "$work/sets/forged/$backup_id:/set" "prop-venturas/backup:$current" -c '
   set -euo pipefail
   age -d -i /k/prop-venturas-backup.key /set/manifest.json.age | jq -c ".tables[\"public.users\"] += 1" |
     age -r "$(grep -oE "age1[02-9ac-hj-np-z]{58}" /k/prop-venturas-backup.key | head -1)" >/set/manifest.new
   mv /set/manifest.new /set/manifest.json.age
-  cd /set && sha256sum ./*.age | sed "s# \./# #" >SHA256SUMS'
-expect_exit 3 "detects a forged manifest after restoring" restore /sets/forged /run/prop-venturas-restore/prop-venturas-backup.key "$(target forged)" forged
+  cd /set && sha256sum ./*.age ./SET_ID | sed "s# \./# #" >SHA256SUMS'
+expect_exit 5 "refuses a forged, re-hashed set (signature)" restore "/sets/forged/$backup_id" "$identity" "$(target forged)" forged
+# The same forgery signed by a trusted key (a compromised signer, its own fresh log): the restore
+# still catches it, because it compares the restored data with the manifest.
+cp -a "$work/sets/forged/$backup_id" "$work/sets/forged-signed/$backup_id"
+mv "$work/sets/forged-signed/$backup_id/SHA256SUMS.sig" "$work/sets/forged-signed/stale-signature"
+expect_exit 0 "a compromised signer signs the forgery" sign_set "forged-signed/$backup_id" compromised-signing.log
+expect_exit 3 "detects a forged manifest after restoring" restore "/sets/forged-signed/$backup_id" "$identity" "$(target forged)" forged-signed
 
 echo
 echo "#### Roll back (RUNBOOK › Roll back) to $previous"

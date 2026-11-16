@@ -1,0 +1,11 @@
+# D-02 trusted backup signing keys: PUBLIC keys only, read by restore.sh (ssh-keygen -Y verify).
+# Never put a private key, a passphrase or anything else secret in this file.
+#
+# One line per key holder (D-83: the founder and one trusted person):
+#   <principal> namespaces="prop-venturas-backup" <key type> <base64 public key> [comment]
+# Optional per-key validity for rotation: valid-after="YYYYMMDD" / valid-before="YYYYMMDD".
+# To rotate, add the new key, sign with it, then remove the old line (old sets stay restorable
+# with an --allowed-signers file that still lists the old key).
+#
+# This file holds NO key until the founder commits the two public keys. Until then every restore
+# refuses with exit 5 (restore.no_trusted_signers); drills pass --allowed-signers <file>.

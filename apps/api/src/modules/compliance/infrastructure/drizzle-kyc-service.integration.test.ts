@@ -1,11 +1,22 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as filesystem from "node:fs/promises";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { Logger } from "@nestjs/common";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { loadApiConfig } from "@propfirm/config/server";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -23,6 +34,7 @@ import {
 } from "vitest";
 import { runWithAdminAudit } from "../../../platform/audit/index.js";
 import { DrizzleKycService } from "./drizzle-kyc-service.js";
+import { KycDocumentFileError, KycDocumentStore } from "./kyc-document-store.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof filesystem>();
@@ -107,6 +119,58 @@ describe("Days 51-52 private manual KYC runtime", () => {
     ]);
   }
 
+  interface DocumentRecordRow extends Record<string, unknown> {
+    readonly id: string;
+    readonly kyc_submission_id: string;
+    readonly kyc_case_id: string;
+    readonly document_type: "GOVERNMENT_ID" | "SELFIE" | "PROOF_OF_ADDRESS";
+    readonly content_type: "image/jpeg" | "image/png" | "application/pdf";
+    readonly storage_object_ref: string;
+    readonly checksum: string;
+    readonly size_bytes: string;
+  }
+
+  async function documentRows(caseId: string) {
+    return (
+      await database.client.query<DocumentRecordRow>(
+        `SELECT d.id,d.kyc_submission_id,s.kyc_case_id,d.document_type,d.content_type,
+                d.storage_object_ref,d.checksum,d.size_bytes FROM kyc_documents d
+         JOIN kyc_submissions s ON s.id=d.kyc_submission_id WHERE s.kyc_case_id=$1
+         ORDER BY d.document_type`,
+        [caseId],
+      )
+    ).rows;
+  }
+
+  const fileRecord = (row: DocumentRecordRow) => ({
+    caseId: row.kyc_case_id,
+    submissionId: row.kyc_submission_id,
+    documentId: row.id,
+    documentType: row.document_type,
+    contentType: row.content_type,
+    storageObjectRef: row.storage_object_ref,
+    sizeBytes: row.size_bytes,
+    checksum: row.checksum,
+  });
+
+  const testStore = () =>
+    new KycDocumentStore(loadApiConfig().dataProtection.kyc.keyring, storageRoot);
+
+  async function download(documentId: string, reader: DrizzleKycService = service) {
+    const access = await service.issueDocumentAccess({
+      documentId,
+      adminId: ADMIN_ID,
+      adminSessionId: SESSION_ID,
+      issuedAt: NOW,
+    });
+    return reader.readAuthorizedDocument({
+      token: access.url.split("/").at(-1)!,
+      adminId: ADMIN_ID,
+      adminSessionId: SESSION_ID,
+      readAt: NOW,
+    });
+  }
+
   async function expectCommittedIntegrity(caseId: string, expectedCount = 3) {
     const result = await database.client.query<
       { storage_object_ref: string; checksum: string; size_bytes: string } & Record<string, unknown>
@@ -117,9 +181,24 @@ describe("Days 51-52 private manual KYC runtime", () => {
     );
     expect(result.rows).toHaveLength(expectedCount);
     const expectedBytes = new Set(submission().documents.map((document) => document.base64));
+    const uploads = submission().documents.map((document) =>
+      Buffer.from(document.base64, "base64"),
+    );
+    const records = new Map(
+      (await documentRows(caseId)).map((row) => [row.storage_object_ref, fileRecord(row)]),
+    );
     for (const document of result.rows) {
       const absolutePath = path.join(storageRoot, document.storage_object_ref);
-      const bytes = await readFile(absolutePath);
+      const stored = await readFile(absolutePath);
+      // KYC-FILES: the volume holds only sealed bytes, never the upload.
+      expect(stored.subarray(0, 5).toString("latin1")).toBe("PVKF\x01");
+      for (const upload of uploads) {
+        expect(stored.equals(upload)).toBe(false);
+        expect(stored.includes(upload)).toBe(false);
+      }
+      const opened = testStore().open(records.get(document.storage_object_ref)!, stored);
+      expect(opened.format).toBe("ENCRYPTED");
+      const bytes = opened.plaintext;
       expect(expectedBytes.has(bytes.toString("base64"))).toBe(true);
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(document.checksum);
       expect(bytes.length.toString()).toBe(document.size_bytes);
@@ -352,7 +431,16 @@ describe("Days 51-52 private manual KYC runtime", () => {
       adminSessionId: SESSION_ID,
       readAt: NOW,
     });
-    expect(typeof document.contentType).toBe("string");
+    // KYC-FILES: the download is the decrypted upload, with the unchanged type and file name.
+    const uploaded = submission().documents.find(
+      (candidate) => candidate.contentType === document.contentType,
+    );
+    if (uploaded === undefined) throw new Error("KYC download content type unexpected");
+    expect(Buffer.from(document.bytes).equals(Buffer.from(uploaded.base64, "base64"))).toBe(true);
+    const extension = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg" }[
+      uploaded.contentType
+    ];
+    expect(document.filename).toBe(`${uploaded.kind.toLowerCase()}.${extension}`);
     await expect(
       service.readAuthorizedDocument({
         token,
@@ -799,5 +887,96 @@ describe("Days 51-52 private manual KYC runtime", () => {
       "preserved",
     );
     await expectNoRecords(caseId);
+  });
+  describe("KYC-FILES encryption at rest", () => {
+    async function committedCase() {
+      const caseId = await newCase();
+      await service.submit(USER_ID, caseId, submission(), NOW);
+      return documentRows(caseId);
+    }
+
+    it("refuses a sealed file copied over another document's path, and a flipped byte", async () => {
+      const [first, second] = await committedCase();
+      const firstPath = path.join(storageRoot, first!.storage_object_ref);
+      const secondPath = path.join(storageRoot, second!.storage_object_ref);
+      await copyFile(firstPath, secondPath);
+      const moved = download(second!.id);
+      await expect(moved).rejects.toBeInstanceOf(KycDocumentFileError);
+      await expect(moved).rejects.toThrow("DOCUMENT_FILE_REJECTED");
+      const flipped = await readFile(firstPath);
+      flipped[flipped.length - 1] = flipped[flipped.length - 1]! ^ 0x01;
+      await writeFile(firstPath, flipped);
+      await expect(download(first!.id)).rejects.toThrow("DOCUMENT_FILE_REJECTED");
+    });
+
+    it("serves a raw legacy file equal to the upload and refuses another document's raw bytes", async () => {
+      // Three JPEGs of one length: only the stored checksum tells them apart.
+      const jpegOf = (marker: number) =>
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, marker, 0x4a, 0x46]);
+      const uploads = new Map([
+        ["GOVERNMENT_ID", jpegOf(1)],
+        ["SELFIE", jpegOf(2)],
+        ["PROOF_OF_ADDRESS", jpegOf(3)],
+      ] as const);
+      const caseId = await newCase();
+      await service.submit(
+        USER_ID,
+        caseId,
+        {
+          ...submission(),
+          documents: [...uploads].map(([kind, bytes]) => ({
+            kind,
+            contentType: "image/jpeg" as const,
+            base64: bytes.toString("base64"),
+          })),
+        },
+        NOW,
+      );
+      const [first, second] = await documentRows(caseId);
+      await writeFile(
+        path.join(storageRoot, first!.storage_object_ref),
+        uploads.get(first!.document_type)!,
+      );
+      const legacy = await download(first!.id);
+      expect(Buffer.from(legacy.bytes).equals(uploads.get(first!.document_type)!)).toBe(true);
+      await writeFile(
+        path.join(storageRoot, second!.storage_object_ref),
+        uploads.get(first!.document_type)!,
+      );
+      await expect(download(second!.id)).rejects.toThrow("DOCUMENT_FILE_REJECTED");
+    });
+
+    it("refuses to serve a file when the key under the same id is different", async () => {
+      const [first] = await committedCase();
+      const kyc = loadApiConfig().dataProtection.kyc;
+      const otherKey = new DrizzleKycService(database.client, {
+        keyring: {
+          current: { id: kyc.keyring.current.id, keyBase64: randomBytes(32).toString("base64") },
+          previous: [],
+        },
+        storageRoot,
+      });
+      await expect(download(first!.id, otherKey)).rejects.toThrow("DOCUMENT_FILE_REJECTED");
+      expect(Buffer.from((await download(first!.id)).bytes).length.toString()).toBe(
+        first!.size_bytes,
+      );
+    });
+
+    it("fails the upload, removes its files and writes no rows when fsync fails", async () => {
+      const caseId = await newCase();
+      const actual = await realFilesystem();
+      const initiating = Object.assign(new Error("Injected fsync failure"), { code: "EIO" });
+      let opens = 0;
+      vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+        const handle = await actual.open(...args);
+        if (++opens === 2) vi.spyOn(handle, "sync").mockRejectedValueOnce(initiating);
+        return handle;
+      });
+      await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+      expect(opens).toBe(2);
+      expect(filesystem.unlink).toHaveBeenCalledTimes(2);
+      await expect(stat(path.join(storageRoot, caseId))).rejects.toMatchObject({ code: "ENOENT" });
+      await expectNoRecords(caseId);
+    });
   });
 });

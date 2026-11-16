@@ -89,8 +89,12 @@ describe("KYC crash-orphan scheduled dry-run authority", () => {
     const report = await new KycOrphanReconciler(database.client, 1).reconcile();
     expect(report.referenced).toBe(6);
     expect(await readdir(path.join(root, id))).toEqual(before);
-    for (const name of before)
-      expect(await readFile(path.join(root, id, name))).toEqual(Buffer.from(jpeg, "base64"));
+    // KYC-FILES: every referenced file is kept, and it is sealed rather than the raw JPEG.
+    for (const name of before) {
+      const stored = await readFile(path.join(root, id, name));
+      expect(stored.subarray(0, 5).toString("latin1")).toBe("PVKF\x01");
+      expect(stored.equals(Buffer.from(jpeg, "base64"))).toBe(false);
+    }
     expect(report.destructiveCleanupEnabled).toBe(false);
   });
   it("retains the decoded 10 MiB document ceiling when base64 length still fits", async () => {

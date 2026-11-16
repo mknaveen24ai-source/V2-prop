@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Logger } from "@nestjs/common";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
@@ -34,6 +34,13 @@ import {
   KYC_DOCUMENT_MAX_BYTES as MAX_DOCUMENT_BYTES,
   KYC_DOCUMENT_MAX_BASE64_CHARACTERS as MAX_DOCUMENT_BASE64_CHARACTERS,
 } from "../domain/kyc-upload-limits.js";
+import {
+  KYC_DOCUMENT_FILE_COLUMNS,
+  KycDocumentStore,
+  documentSignatureMatches,
+  kycDocumentFileRecord,
+  type KycDocumentFileRow,
+} from "./kyc-document-store.js";
 
 const ACCESS_TTL_MILLISECONDS = 5 * 60_000;
 const caseIdSchema = z.string().uuid();
@@ -104,16 +111,7 @@ function decodeDocument(input: {
   ) {
     throw new Error("KYC_DOCUMENT_ENCODING_INVALID");
   }
-  const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  const isPng =
-    bytes.length >= 8 &&
-    bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  const isPdf = bytes.length >= 5 && bytes.subarray(0, 5).toString("ascii") === "%PDF-";
-  const validMime =
-    (input.contentType === "image/jpeg" && isJpeg) ||
-    (input.contentType === "image/png" && isPng) ||
-    (input.contentType === "application/pdf" && isPdf);
-  if (!validMime || (input.kind === "SELFIE" && !isJpeg && !isPng)) {
+  if (!documentSignatureMatches(bytes, input.contentType, input.kind)) {
     throw new Error("KYC_DOCUMENT_TYPE_INVALID");
   }
   return bytes;
@@ -167,6 +165,7 @@ export class DrizzleKycService {
   readonly #logger = new Logger(DrizzleKycService.name);
   readonly #cipher: FieldCipher;
   readonly #storageRoot: string;
+  readonly #files: KycDocumentStore;
 
   constructor(
     private readonly database: DatabaseClient,
@@ -174,6 +173,7 @@ export class DrizzleKycService {
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64");
     this.#storageRoot = protection.storageRoot;
+    this.#files = new KycDocumentStore(protection.keyring, protection.storageRoot);
   }
 
   async traderStatus(userId: string) {
@@ -262,6 +262,8 @@ export class DrizzleKycService {
         throw new Error("KYC_STORAGE_REFERENCE_INVALID");
       }
       if (directoryCreated) createdDirectory = { dev: directory.dev, ino: directory.ino };
+      // KYC-FILES: the submission id is part of each file's associated data, so it exists first.
+      const submissionId = randomUUID();
       for (const document of input.documents) {
         const bytes = decodeDocument(document);
         const id = randomUUID();
@@ -275,7 +277,20 @@ export class DrizzleKycService {
         // Exclusive creation proves ownership before any potentially partial write.
         ownedFiles.push({ ref, absolutePath });
         try {
-          await file.writeFile(bytes);
+          // KYC-FILES: only sealed bytes reach the volume; the row is written after the fsync.
+          await file.writeFile(
+            this.#files.seal(
+              {
+                caseId,
+                submissionId,
+                documentId: id,
+                documentType: document.kind,
+                contentType: document.contentType,
+              },
+              bytes,
+            ),
+          );
+          await file.sync();
         } catch (error: unknown) {
           try {
             await file.close();
@@ -294,6 +309,15 @@ export class DrizzleKycService {
           absolutePath,
           checksum: createHash("sha256").update(bytes).digest("hex"),
         });
+      }
+      const directoryHandle = await open(
+        caseDirectory,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle.close();
       }
       const client = await this.database.pool.connect();
       let discardConnection = false;
@@ -315,7 +339,6 @@ export class DrizzleKycService {
           [caseId],
         );
         const submissionNumber = numberResult.rows[0]?.submission_number ?? 1;
-        const submissionId = randomUUID();
         await transaction.query(
           `INSERT INTO kyc_submissions
              (id,kyc_case_id,submission_number,first_name_encrypted,last_name_encrypted,
@@ -927,12 +950,11 @@ export class DrizzleKycService {
     readonly adminSessionId: string;
     readonly readAt: Date;
   }) {
-    const result = await this.database.query<KycDocumentRow>(
-      `SELECT document.id,document.document_type,document.storage_object_ref,
-              document.content_type,document.size_bytes,document.checksum,document.scan_status,
-              document.uploaded_at
+    const result = await this.database.query<KycDocumentFileRow>(
+      `SELECT ${KYC_DOCUMENT_FILE_COLUMNS}
          FROM kyc_document_access_tokens access
          JOIN kyc_documents document ON document.id=access.document_id
+         JOIN kyc_submissions submission ON submission.id=document.kyc_submission_id
         WHERE access.token_hash=$1 AND access.admin_id=$2 AND access.admin_session_id=$3
           AND access.expires_at>$4`,
       [tokenHash(input.token), input.adminId, input.adminSessionId, input.readAt],
@@ -942,8 +964,10 @@ export class DrizzleKycService {
     if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.bin$/u.test(document.storage_object_ref)) {
       throw new Error("KYC_STORAGE_REFERENCE_INVALID");
     }
+    // KYC-FILES: decrypts a sealed file, or serves a legacy raw file only when it equals the upload.
+    const { plaintext } = await this.#files.read(kycDocumentFileRecord(document));
     return Object.freeze({
-      bytes: await readFile(path.join(this.#storageRoot, document.storage_object_ref)),
+      bytes: plaintext,
       contentType: document.content_type,
       filename: `${document.document_type.toLowerCase()}.${
         document.content_type === "application/pdf"

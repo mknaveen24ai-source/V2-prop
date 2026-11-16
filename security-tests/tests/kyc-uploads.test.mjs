@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fundedTrader, idem } from "../lib/fixtures.mjs";
-import { sql } from "../lib/stack.mjs";
+import { sql, state } from "../lib/stack.mjs";
 
 // Minimal byte sequences carrying each format's magic number.
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -145,5 +147,14 @@ describe("[KYC uploads] document validation", () => {
     );
     expect(refs.length).toBe(3);
     for (const row of refs) expect(row.storage_object_ref).toMatch(/^[0-9a-f-]+\/[0-9a-f-]+\.bin$/);
+    // KYC-FILES: the volume holds sealed files only, never the identity document itself.
+    const signatures = [Buffer.from(PNG, "base64").subarray(0, 8), Buffer.from([0xff, 0xd8, 0xff])];
+    for (const row of refs) {
+      const stored = await readFile(join(state.kycRoot, row.storage_object_ref));
+      expect(stored.subarray(0, 4).toString("ascii")).toBe("PVKF");
+      for (const signature of [...signatures, Buffer.from("%PDF-")])
+        expect(stored.subarray(0, signature.length).equals(signature)).toBe(false);
+      expect(stored.includes(Buffer.from("%PDF-1.4"))).toBe(false);
+    }
   });
 });

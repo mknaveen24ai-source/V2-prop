@@ -14,7 +14,7 @@ Marketing disables root env loading and has no need for trading/payment/database
 
 API/Worker auth-email encryption key must match for queued payloads. Drain jobs or implement a separately reviewed key-version migration before removing old decryption material.
 
-KYC field encryption and private document storage are separate controls. Payout destinations use their own key. Losing keys may make preserved identity/destination data unreadable; backup/restore must include approved key-recovery arrangements without copying plaintext into repo artifacts.
+The KYC keyring encrypts both the KYC fields and, since KYC-FILES, the KYC document files (each file header names its key id). Keep every previous KYC key in `KYC_DATA_PREVIOUS_KEYS` and in escrow while any field, file or kept backup set still uses its key id; after a rotation, `kyc-files-backfill --rewrap` re-seals the files (fields have no re-encryption job). Payout destinations use their own key. Losing keys may make preserved identity/destination data unreadable; backup/restore must include approved key-recovery arrangements without copying plaintext into repo artifacts.
 
 JWT/session/TOTP/service-secret rotation requires the selected credential/session/retry behavior to be planned and tested. Config startup validation is not a completed rotation procedure.
 

@@ -1,5 +1,14 @@
 import "../ticks/environment.js";
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+  createFundedLifecycleForActivation,
+  grantSubscriptionCoverage,
+  lockRollingBillingAuthority,
+  openAccountLifecycle,
+  readDatabaseRiskNow,
+  withTransaction,
+  type DatabaseTransaction,
+} from "@propfirm/database";
 import type pg from "pg";
 import { seedEmail, variantFor, type SeedConfig } from "./config.js";
 import { pool, postRaw, TraderSession } from "./http.js";
@@ -259,16 +268,103 @@ export async function seedTrades(db: Db, config: SeedConfig): Promise<number> {
 }
 
 /**
- * Promotes one seeded challenge account to a funded account in one transaction. Under the rolling
- * model (migration 0063, `weekly_subscriptions_rolling_check`) an EVALUATION subscription never
- * carries a funded account: funding adds a separate FUNDED-scope subscription for the funded
- * account (no evaluation challenge, no checkout), which starts unpaid. Returns false when the
- * account has no evaluation subscription to promote from.
+ * Pays one funded activation week the way the product settles it: the lifecycle is opened, then
+ * obligation, confirmed payment, receipt journal (rolling-fulfillment.ts insertJournal) and the
+ * coverage grant (grantSubscriptionCoverage), and the obligation is settled. Rows follow
+ * apps/api payout-rolling-test-fixtures.ts (mapFundedAccountToLifecycle) and rolling-billing-service.ts.
+ */
+async function payFundedActivation(
+  tx: DatabaseTransaction,
+  input: {
+    subscriptionId: string;
+    userId: string;
+    fundedAccountId: string;
+    tradingAccountId: string;
+    weeklyFee: string;
+    priceVersionId: string;
+  },
+): Promise<void> {
+  const now = await readDatabaseRiskNow(tx);
+  const lifecycle = await createFundedLifecycleForActivation(tx, {
+    scope: "FUNDED",
+    fundedAccountId: input.fundedAccountId,
+    tradingAccountId: input.tradingAccountId,
+  });
+  await openAccountLifecycle(tx, lifecycle, { activatedAtText: now.text });
+  const obligationId = randomUUID(),
+    paymentId = randomUUID(),
+    ledgerId = randomUUID();
+  await tx.query(
+    `INSERT INTO billing_obligations
+       (id,subscription_id,purpose,amount,commission_basis,discount_amount,state,idempotency_key,created_at,updated_at,
+        purchased_weeks,duration_seconds,unit_price,price_version_id,discount_source,commission_category,override_state,request_fingerprint)
+     VALUES($1::uuid,$2::uuid,'FUNDED_ACTIVATION',$3::numeric,$3::numeric,0,'DUE',$1::text,$4::timestamptz,$4::timestamptz,
+            1,604800,$3::numeric,$5::uuid,'NONE','FIRST_PURCHASE','NONE',$6)`,
+    [
+      obligationId,
+      input.subscriptionId,
+      input.weeklyFee,
+      now.text,
+      input.priceVersionId,
+      "5".repeat(64),
+    ],
+  );
+  // confirmed_at as drizzle-payment-persistence.ts:853 sets it. next_reconciliation_at stays NULL on
+  // purpose: the provider reference is fake and must never be polled.
+  await tx.query(
+    `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,billing_obligation_id,asset,network,status,provider,provider_reference,confirmed_at,created_at,updated_at)
+     VALUES($1::uuid,$1::text,$1::text,$2::uuid,'FUNDED_ACTIVATION',$3::uuid,'CRYPTO','NOWPAYMENTS_HOSTED','CONFIRMED','NOWPAYMENTS',$1::text,$4::timestamptz,$4::timestamptz,$4::timestamptz)`,
+    [paymentId, input.userId, obligationId, now.text],
+  );
+  await tx.query(
+    `INSERT INTO ledger_transactions(id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,posted_at,metadata,created_at)
+     VALUES($1::uuid,'WEEKLY_BILLING_RECEIPT','Payment',$2,$3,'POSTED',$4::timestamptz,$4::timestamptz,$5::jsonb,$4::timestamptz)`,
+    [
+      ledgerId,
+      paymentId,
+      `weekly-receipt:${paymentId}`,
+      now.text,
+      JSON.stringify({ obligationId }),
+    ],
+  );
+  for (const [scope, direction] of [
+    ["PROVIDER_CLEARING", "DEBIT"],
+    ["SUBSCRIPTION_REVENUE", "CREDIT"],
+  ] as const)
+    await tx.query(
+      `INSERT INTO ledger_entries(id,ledger_transaction_id,ledger_scope,user_id,entry_type,direction,amount,currency,created_at)
+       VALUES($1,$2,$3,$4::uuid,'WEEKLY_BILLING_RECEIPT',$5,$6::numeric,'USD',$7::timestamptz)`,
+      [randomUUID(), ledgerId, scope, input.userId, direction, input.weeklyFee, now.text],
+    );
+  const locked = await lockRollingBillingAuthority(tx, input.subscriptionId);
+  await grantSubscriptionCoverage(tx, {
+    subscriptionId: input.subscriptionId,
+    obligationId,
+    paymentId,
+    couponGrantId: null,
+    purchasedWeeks: 1,
+    now,
+    ledgerTransactionId: ledgerId,
+    locked: locked.subscription,
+  });
+  await tx.query(
+    `UPDATE billing_obligations SET state='SETTLED',settlement_identifier=$2,settled_at=$3::timestamptz,updated_at=$3::timestamptz,version=version+1
+      WHERE id=$1 AND state='DUE'`,
+    [obligationId, `NOWPAYMENTS:${paymentId}`, now.text],
+  );
+}
+
+/**
+ * Promotes one seeded challenge account to a funded account in one transaction, as the product
+ * activates a funded account (drizzle-universal-funded-service.ts, `activate`): a NEW FUNDED trading
+ * account with rule snapshot version 2, its own static drawdown and funded instance, and a paid
+ * FUNDED-scope subscription (see payFundedActivation). Under the rolling model (migration 0063,
+ * `weekly_subscriptions_rolling_check`) the EVALUATION subscription never carries a funded account.
+ * The challenge account and its EVALUATION lifecycle stay as they are, as in the product (the
+ * lifecycle mapping is permanent). Returns false when the account has no evaluation subscription.
  */
 export async function promoteSeedAccountToFunded(db: Db, accountId: string): Promise<boolean> {
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
+  return withTransaction(db, async (client) => {
     const source = (
       await client.query<{
         id: string;
@@ -287,39 +383,60 @@ export async function promoteSeedAccountToFunded(db: Db, accountId: string): Pro
         [accountId],
       )
     ).rows[0];
-    if (!source) {
-      await client.query("ROLLBACK");
-      return false;
-    }
+    if (!source) return false;
     const funded = randomUUID();
+    const fundedTradingAccountId = randomUUID();
     await client.query(
       `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
        SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now() FROM trading_accounts WHERE id=$4`,
       [funded, source.user_id, source.challenge_id, accountId],
     );
+    // New FUNDED trading account, as the product inserts it (drizzle-universal-funded-service.ts:154-171):
+    // purpose FUNDED, balance = starting balance = funded size, ACTIVE, rule snapshot version 2 with the body
+    // of buildFundedRuleSnapshot (funded-static-risk-policy.ts:70-117), public id of the funded account (:158).
     await client.query(
-      "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.prop_venturas_risk_now())",
-      [randomUUID(), funded, accountId],
+      `INSERT INTO trading_accounts
+         (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
+          floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,lock_reason,
+          rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at,closed_at,version)
+       SELECT $1::uuid,t.user_id,$2,'FUNDED','USD',t.starting_balance,t.starting_balance,t.starting_balance,
+              '0.00000000','0.00000000','0.00000000','ACTIVE',NULL,
+              jsonb_build_object(
+         'schemaVersion',1,'fundedMode','UNIVERSAL',
+         'newsOperationalPolicy',jsonb_build_object('policyId','NEWS-RULES-001','provider','FOREX_FACTORY','impact','HIGH',
+           'scope','ALL_FUNDED_INSTRUMENTS','windowMinutes',3,'interval','HALF_OPEN','pendingEntries','CANCEL',
+           'openPositions','CLOSE_AT_EXECUTABLE_PRICES','entryLockedUntilReconciled',true,'calendarMaximumAgeMinutes',30,'strikes',false),
+         'staticDrawdownPct','2.00000000','staticDrawdownReference','ORIGINAL_FUNDED_STARTING_BALANCE',
+         'staticDrawdownFloor',to_char(t.starting_balance*0.98,'FM999999999990.00000000'),
+         'payoutSplitSequence',jsonb_build_array('60.00000000','70.00000000','80.00000000','90.00000000','100.00000000'),
+         'minimumPayoutPercent','2.00000000',
+         'minimumPayout',to_char(t.starting_balance*0.02,'FM999999999990.00000000'),
+         'eaBotsAllowed',false,'overnightAllowed',true,'weekendAllowed',true,'dailyLossRule',NULL,'trailingLossRule',NULL,
+         'profitTarget',NULL,'maximumDurationDays',NULL,'consistencyRule',NULL,'paidResetAllowed',false,'minimumTradingDays',0),
+              2,public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),NULL,0
+         FROM trading_accounts t WHERE t.id=$3::uuid`,
+      [fundedTradingAccountId, funded, accountId],
     );
-    await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
-    // Funded accounts carry the static 2 % drawdown real activation writes; the Engine
-    // quarantines a FUNDED account still holding its challenge drawdown.
+    // Instance (drizzle-universal-funded-service.ts:172-177) and static drawdown (:178-184) for the NEW account.
     await client.query(
-      `UPDATE drawdown_states d SET drawdown_type='STATIC',highest_balance=NULL,
-              reference_balance=t.starting_balance,current_floor=t.starting_balance*0.98,
-              rule_percent=2,updated_at=public.prop_venturas_risk_now(),version=d.version+1
-         FROM trading_accounts t WHERE t.id=d.trading_account_id AND t.id=$1`,
-      [accountId],
+      "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at,ended_at) VALUES($1,$2,$3,1,'ACTIVE',public.prop_venturas_risk_now(),NULL)",
+      [randomUUID(), funded, fundedTradingAccountId],
     );
-    // Known limit: the funded subscription is unpaid, so API payout requests for seeded funded accounts are
-    // refused with PAYOUT_SUBSCRIPTION_NOT_ACTIVE until row SEED-FUNDED-PAID is done.
+    await client.query(
+      `INSERT INTO drawdown_states(trading_account_id,drawdown_type,highest_balance,reference_balance,current_floor,rule_percent,updated_at,version)
+       SELECT t.id,'STATIC',NULL,t.starting_balance,t.starting_balance*0.98,'2.00000000',public.prop_venturas_risk_now(),0
+         FROM trading_accounts t WHERE t.id=$1::uuid`,
+      [fundedTradingAccountId],
+    );
     // The EVALUATION row keeps funded_account_id NULL (rolling_check); the funded account gets its own
-    // FUNDED-scope row with the same plan, size and price lineage. It starts unpaid, as the insert guard requires.
+    // FUNDED-scope row with the same plan, size and price lineage, written as the product writes the
+    // activation shell (rolling-billing-service.ts, funded branch of the purchase): unpaid, then paid below.
+    const subscriptionId = randomUUID();
     await client.query(
       `INSERT INTO weekly_subscriptions(id,user_id,funded_account_id,account_size,weekly_fee,scope,plan,price_version_id,billing_state,created_at,updated_at,version)
        VALUES($1::uuid,$2::uuid,$3::uuid,$4::numeric,$5::numeric,'FUNDED',$6,$7::uuid,'PENDING',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),0)`,
       [
-        randomUUID(),
+        subscriptionId,
         source.user_id,
         funded,
         source.account_size,
@@ -328,20 +445,22 @@ export async function promoteSeedAccountToFunded(db: Db, accountId: string): Pro
         source.price_version_id,
       ],
     );
+    await payFundedActivation(client, {
+      subscriptionId,
+      userId: source.user_id,
+      fundedAccountId: funded,
+      tradingAccountId: fundedTradingAccountId,
+      weeklyFee: source.weekly_fee,
+      priceVersionId: source.price_version_id,
+    });
     await client.query(
       `INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
        VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),3)
        ON CONFLICT DO NOTHING`,
       [randomUUID(), source.user_id, source.challenge_id],
     );
-    await client.query("COMMIT");
     return true;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 /** Spreads accounts across lifecycle states; the bucket is a hash of the account id, so re-runs agree. */
@@ -349,7 +468,10 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
   const candidates = await rows<{ id: string; user_id: string }>(
     db,
     `SELECT ta.id::text, ta.user_id::text FROM trading_accounts ta JOIN users u ON u.id=ta.user_id
-      WHERE u.email_normalized LIKE $1 AND ta.purpose='CHALLENGE' AND ta.status='ACTIVE'`,
+      WHERE u.email_normalized LIKE $1 AND ta.purpose='CHALLENGE' AND ta.status='ACTIVE'
+        AND NOT EXISTS (SELECT 1 FROM challenge_phase_attempts a JOIN challenge_phases p ON p.id=a.challenge_phase_id
+                          JOIN funded_accounts f ON f.source_challenge_id=p.challenge_id
+                         WHERE a.trading_account_id=ta.id)`,
     [SEED_EMAIL_PATTERN],
   );
   const by = { FUNDED: [] as string[], FAILED: [] as string[], PENDING_REVIEW: [] as string[] };

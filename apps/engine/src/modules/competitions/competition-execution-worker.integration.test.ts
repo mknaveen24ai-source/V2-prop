@@ -95,7 +95,7 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
         [entry, `PZ-CE-${entry}`, competition, user, accountId, NOW],
       );
       await database.client.query(
-        "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAX_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
+        "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAXIMUM_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
         [breach, accountId, `competition-recovery:${breach}`, NOW],
       );
       // The actual recovery method uses real SQL; hot state represents an already-flat
@@ -207,7 +207,7 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
       [entry, `PZ-CE-${entry}`, competition, user, accountId, NOW],
     );
     await database.client.query(
-      "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAX_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
+      "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAXIMUM_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
       [breach, accountId, `competition-recovery:${breach}`, NOW],
     );
     let instant = NOW;

@@ -716,3 +716,13 @@ Founder decision (2026-11-15, question dialog), for [the production-readiness pl
 - GitHub Actions minutes are used up as of 2026-11-15. Until the founder says they are back: the feature branch may be pushed (no run starts for a branch without a pull request), but no pull request is opened and nothing is merged. The full local CI is the gate in the meantime.
 
 None of this grants deployment authority.
+
+## D-85 Offsite backup lock period and pruning; GitHub minutes still out (2026-11-16)
+
+Founder decision (2026-11-16, question dialog), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md), row BACKUP-LOCK-RETENTION:
+
+- Every offsite backup set is locked against deletion for 35 days (Backblaze B2 object lock, bucket default retention).
+- The server never deletes offsite backup sets and its storage credential cannot delete. The key holder's laptop, which already signs each set daily (D-83), removes old offsite sets by the 7 daily / 4 weekly / 12 monthly rule of D-27 once their lock has ended. The 12 monthly sets are kept. About 45 sets are stored instead of 23.
+- GitHub Actions minutes are still used up on 2026-11-16: no pull request and no push to main (D-84 continues).
+
+None of this grants deployment authority.

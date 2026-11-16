@@ -736,3 +736,13 @@ Founder decision (2026-11-16, question dialog, ninth session), for [the producti
 - GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 and D-85 continue).
 
 None of this grants deployment authority.
+
+## D-87 Offsite backup bucket: no cleanup rule, Compliance lock; GitHub minutes still out (2026-11-16)
+
+Founder decision (2026-11-16, question dialog, tenth session), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md), row BACKUP-LOCK-RETENTION, after the independent review of that row:
+
+- The offsite backup bucket has no lifecycle (cleanup) rule. A hidden file stays recoverable; only the key holder's laptop deletes offsite sets for good (D-85). Reason: with a rule that deletes hidden files, a stolen server key could hide every file and so destroy every set older than the lock period.
+- The object lock mode is Compliance: nobody, including the Backblaze account owner, can delete a locked backup before its 35 days end. Accepted cost: a set uploaded by mistake also stays for 35 days.
+- GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 to D-86 continue).
+
+None of this grants deployment authority.

@@ -115,7 +115,7 @@ RUN apk add --no-cache \
       findutils=4.10.0-r1 \
       jq=1.8.2-r0 \
       tar=1.35-r5 \
-      postgresql17-client=17.11-r0 \
+      postgresql17-client=17.12-r0 \
       age=1.3.2-r1 \
       openssh-keygen=10.3_p1-r2 \
       rclone=1.75.2-r0 \

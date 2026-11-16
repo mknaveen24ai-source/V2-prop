@@ -22,6 +22,7 @@
     "prelint": "pnpm --filter @propfirm/config build",
     "lint": "eslint src scripts drizzle.config.ts --max-warnings 0",
     "test": "vitest run --exclude 'src/*.integration.test.ts'",
+    "test:coverage": "vitest run --exclude 'src/*.integration.test.ts' --coverage",
     "pretest:integration": "pnpm --filter @propfirm/config build",
     "test:integration": "vitest run --maxWorkers=2 --hookTimeout=30000 src/*.integration.test.ts",
     "pretypecheck": "pnpm --filter @propfirm/config build",

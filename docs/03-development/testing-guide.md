@@ -79,6 +79,26 @@ Each suite below exists in source; whether it passed is recorded only in the dat
 
 Database and integration suites need a disposable database and Redis; the isolated-database helper refuses non-test databases. The retired calendar-billing suites (`weekly-billing.integration.test.ts`, `weekly-billing.test.ts`, the Worker `funded-inactivity` suites) are deleted in the Phase 10 working tree (`packages/shared/src/time/weekly-billing.test.ts`, `apps/api/.../weekly-billing.integration.test.ts`, `apps/worker/src/funded-inactivity.integration.test.ts`; the Engine `funded-inactivity.integration.test.ts` remains and now uses a legacy claim fixture); the old unlimited-evaluation upgrade suites in the dated records below are historical.
 
+## Unit-test coverage baseline (PV-PROD-READY-001, T-02)
+
+Coverage uses V8 (`@vitest/coverage-v8@5.0.5`, same version as Vitest). It covers each package's unit tests only (the same file set as its `test` script), with no database. `pnpm test` is unchanged. Thresholds sit in each package's `vitest.config.ts` and equal the baseline rounded down to the whole percent. Money and risk packages: `apps/engine` (risk, drawdown, liquidation, orders), `apps/api` (payouts, billing, affiliates, commerce ledger), `packages/database` (financial persistence and migrations), `packages/shared` (decimal, pricing and challenge rules).
+
+Run, from the repository root (the API needs the same test environment as CI: `APP_ENV=test`, `NODE_ENV=test`, `DATABASE_URL` and `REDIS_URL` set; unit tests do not connect):
+
+```bash
+pnpm --filter @propfirm/engine test:coverage
+pnpm --filter @propfirm/api test:coverage
+pnpm --filter @propfirm/database test:coverage
+pnpm --filter @propfirm/shared test:coverage
+```
+
+| Package             | Lines  | Branches | Functions | Statements | Date       | Commit    |
+| ------------------- | ------ | -------- | --------- | ---------- | ---------- | --------- |
+| `apps/engine`       | 57.97% | 52.72%   | 61.07%    | 56.43%     | 2026-11-16 | `f1e8f1d` |
+| `apps/api`          | 32.63% | 29.42%   | 30.18%    | 32.51%     | 2026-11-16 | `f1e8f1d` |
+| `packages/database` | 39.20% | 41.89%   | 16.56%    | 38.76%     | 2026-11-16 | `adfcf0d` |
+| `packages/shared`   | 83.49% | 71.06%   | 89.76%    | 81.59%     | 2026-11-16 | `f1e8f1d` |
+
 ## Reporting
 
 Record commands, date, environment and actual exit/results. Report NOT RUN for absent dependencies and NOT VERIFIED for unresolved required gates. Old baseline lint or integration reports are historical evidence until reproduced; do not silently repair unrelated application tests.

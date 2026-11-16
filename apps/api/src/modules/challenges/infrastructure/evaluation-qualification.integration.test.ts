@@ -587,4 +587,22 @@ describe("Phase 6 T08/T09 qualification against PostgreSQL (EQ, EQ-LQ, EQ-D15)",
       ]),
     ).toHaveLength(1);
   });
+
+  it("PF-06B two parallel evaluations of one reconciled attempt give one REQUESTED and one REPLAYED", async () => {
+    // Five independent attempts, so a missing account lock fails with near certainty.
+    for (let round = 0; round < 5; round += 1) {
+      const world = await profitable();
+      await evaluate(world);
+      await reconcileQualificationDuty(database, world, { at: AT });
+      const types = (await Promise.all([evaluate(world), evaluate(world)]))
+        .map((r) => r.type)
+        .sort();
+      expect(types).toEqual(["REPLAYED", "REQUESTED"]);
+      expect(
+        await q("SELECT 1 FROM challenge_review_requests WHERE challenge_phase_attempt_id=$1", [
+          world.attemptId,
+        ]),
+      ).toHaveLength(1);
+    }
+  });
 });

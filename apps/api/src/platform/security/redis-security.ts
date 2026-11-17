@@ -60,8 +60,37 @@ end
 return 1
 `;
 
+/** R-06B: longest wait for a Redis reply to a security command. The client's own command timeout
+ * stops applying once a command is written, so a Redis that accepts commands and never answers
+ * would otherwise hold a guarded request open. Expiry fails closed as 503. */
+const COMMAND_TIME_LIMIT_MILLISECONDS = 1_000;
+
+class SecurityCommandTimeoutError extends Error {
+  override readonly name = "SecurityCommandTimeoutError";
+}
+
 export class RedisSecurityCoordinator implements SecurityCoordinator {
   constructor(private readonly redis: RedisClientType) {}
+
+  /** Runs one Redis command under the time limit. A connection that misses the limit is in an
+   * unknown state, so it is closed; the next `RuntimeClients.connect()` opens a fresh one. */
+  private async bounded<T>(command: () => Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new SecurityCommandTimeoutError("Redis security command timed out")),
+        COMMAND_TIME_LIMIT_MILLISECONDS,
+      );
+    });
+    try {
+      return await Promise.race([command(), expired]);
+    } catch (error: unknown) {
+      if (error instanceof SecurityCommandTimeoutError && this.redis.isReady) this.redis.destroy();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async reservePasswordAttempt(keys: readonly string[], attemptId: string): Promise<boolean> {
     return this.passwordAttemptScript(RESERVE_PASSWORD_ATTEMPT, keys, ["5", "900", attemptId]);
@@ -84,10 +113,9 @@ export class RedisSecurityCoordinator implements SecurityCoordinator {
   ): Promise<boolean> {
     try {
       if (keys.length !== 2 || keys[0] === keys[1]) throw new Error("Invalid attempt identities");
-      const result: unknown = await this.redis.eval(script, {
-        keys: [...keys],
-        arguments: arguments_,
-      });
+      const result: unknown = await this.bounded(() =>
+        this.redis.eval(script, { keys: [...keys], arguments: arguments_ }),
+      );
       if (result !== 0 && result !== 1) throw new Error("Invalid Redis attempt response");
       return result === 1;
     } catch (error: unknown) {
@@ -99,7 +127,9 @@ export class RedisSecurityCoordinator implements SecurityCoordinator {
 
   async putOnce(key: string, value: string, ttlSeconds: number): Promise<void> {
     try {
-      const stored = await this.redis.set(key, value, { EX: ttlSeconds, NX: true });
+      const stored = await this.bounded(() =>
+        this.redis.set(key, value, { EX: ttlSeconds, NX: true }),
+      );
       if (stored !== "OK") throw new Error("Security coordination key already exists");
     } catch (error: unknown) {
       throw new SecurityCoordinationUnavailableError("Security coordination failed", {
@@ -110,7 +140,7 @@ export class RedisSecurityCoordinator implements SecurityCoordinator {
 
   async consume(key: string): Promise<string | null> {
     try {
-      return await this.redis.getDel(key);
+      return await this.bounded(() => this.redis.getDel(key));
     } catch (error: unknown) {
       throw new SecurityCoordinationUnavailableError("Security coordination failed", {
         cause: error,
@@ -120,10 +150,12 @@ export class RedisSecurityCoordinator implements SecurityCoordinator {
 
   async increment(key: string, ttlSeconds: number): Promise<RateCounter> {
     try {
-      const result: unknown = await this.redis.eval(ATOMIC_RATE_INCREMENT, {
-        keys: [key],
-        arguments: [ttlSeconds.toString()],
-      });
+      const result: unknown = await this.bounded(() =>
+        this.redis.eval(ATOMIC_RATE_INCREMENT, {
+          keys: [key],
+          arguments: [ttlSeconds.toString()],
+        }),
+      );
       if (
         !Array.isArray(result) ||
         result.length !== 2 ||

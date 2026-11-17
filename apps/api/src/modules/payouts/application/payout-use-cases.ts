@@ -1,16 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   approvePayout,
-  assertNonScalingPayoutEligible,
   cancelPayout,
-  confirmPayoutDestination,
   markPayoutPaid,
   markPayoutProcessing,
   rejectPayout,
   startPayoutReview,
-  type NonScalingPayoutFacts,
   type PayoutDecision,
-  type PayoutDestinationInput,
   type PayoutStatus,
 } from "../domain/index.js";
 
@@ -24,11 +20,6 @@ export interface PayoutSnapshot {
 }
 
 export interface PayoutApplicationPort {
-  createNonScaling(input: {
-    readonly fundedAccountId: string;
-    readonly eligibility: ReturnType<typeof assertNonScalingPayoutEligible>;
-    readonly destination: ReturnType<typeof confirmPayoutDestination>;
-  }): Promise<PayoutSnapshot>;
   load(payoutId: string): Promise<PayoutSnapshot | null>;
   applyTransition(input: {
     readonly payoutId: string;
@@ -50,22 +41,6 @@ export interface PayoutApplicationPort {
     readonly decidedAt: Date;
     readonly effects: PayoutDecision["effects"];
   }): Promise<void>;
-}
-
-export class RequestNonScalingPayoutUseCase {
-  constructor(private readonly port: PayoutApplicationPort) {}
-
-  execute(input: {
-    readonly fundedAccountId: string;
-    readonly facts: NonScalingPayoutFacts;
-    readonly destination: PayoutDestinationInput;
-  }): Promise<PayoutSnapshot> {
-    return this.port.createNonScaling({
-      fundedAccountId: input.fundedAccountId,
-      eligibility: assertNonScalingPayoutEligible(input.facts),
-      destination: confirmPayoutDestination(input.destination),
-    });
-  }
 }
 
 async function requiredPayout(

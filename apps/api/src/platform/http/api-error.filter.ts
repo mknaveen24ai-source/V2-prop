@@ -131,6 +131,15 @@ function statusForCode(code: string): number {
   if (code === "PROVIDER_TIMEOUT") return HttpStatus.GATEWAY_TIMEOUT;
   if (code === "PROVIDER_UNAVAILABLE") return HttpStatus.BAD_GATEWAY;
   if (code === "VALIDATION_FAILED") return HttpStatus.BAD_REQUEST;
+  // Payout destination input errors are the caller's to fix (malformed wallet, unsupported rail,
+  // confirmation mismatch); they are not state conflicts, so they must not fall to the PAYOUT_ 409.
+  if (
+    code === "PAYOUT_DESTINATION_INVALID" ||
+    code === "PAYOUT_NETWORK_UNSUPPORTED" ||
+    code === "PAYOUT_DESTINATION_MISMATCH"
+  ) {
+    return HttpStatus.BAD_REQUEST;
+  }
   // Phase 06: compliance gates and policy acceptance are authorization-style refusals.
   if (
     code === "POLICY_CHECKOUT_ACCEPTANCE_REQUIRED" ||

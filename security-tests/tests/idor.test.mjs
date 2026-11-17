@@ -9,8 +9,10 @@ const leaks = (response) =>
   [b.userId, b.challengeId, b.accounts[0].public_account_id, b.fundedAccountId, b.payment.paymentId]
     .filter(Boolean)
     .some((secret) => response.text.includes(secret));
-const denied = (response) => {
-  expect([400, 403, 404, 409]).toContain(response.status);
+// `allowed` narrows the statuses for a request that is well formed, so a 400 (schema refusal)
+// cannot pass for a refused ownership check.
+const denied = (response, allowed = [400, 403, 404, 409]) => {
+  expect(allowed).toContain(response.status);
   expect(leaks(response)).toBe(false);
 };
 
@@ -104,6 +106,7 @@ describe("[IDOR] trader A against trader B's resources", () => {
         },
         idem(),
       ),
+      [403, 404, 409],
     );
     expect(
       await sql("SELECT count(*)::int n FROM payout_requests WHERE funded_account_id=$1", [

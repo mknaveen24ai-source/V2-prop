@@ -38,6 +38,17 @@ describe("API error sanitization", () => {
   });
 
   it.each([
+    "PAYOUT_DESTINATION_INVALID",
+    "PAYOUT_NETWORK_UNSUPPORTED",
+    "PAYOUT_DESTINATION_MISMATCH",
+  ])("answers the payout destination input error %s with 400, not the PAYOUT_ 409", (code) => {
+    expect(publicException(coded(code, "Payout wallet is invalid"))).toMatchObject({
+      status: 400,
+      code,
+    });
+  });
+
+  it.each([
     [
       coded("PAYOUT_ACTIVE_EXISTS", "This account already has an active payout"),
       409,

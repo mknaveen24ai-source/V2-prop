@@ -578,24 +578,6 @@ export type RollingPayoutEligibility = z.infer<typeof rollingPayoutEligibilitySc
 export const payoutEligibilitySchema = rollingPayoutEligibilitySchema;
 export type PayoutEligibility = z.infer<typeof payoutEligibilitySchema>;
 
-/** POST /payouts (`requestUniversalPayoutSchema`): password re-entry and wallet are never echoed. */
-export const rollingPayoutRequestSchema = z
-  .object({
-    fundedAccountId: postgresUuidSchema,
-    requestedAmount: usdAmountSchema,
-    password: z.string().min(1).max(256),
-    destination: z
-      .object({
-        asset: z.enum(["BTC", "USDT"]),
-        network: z.string().trim().min(1).max(64),
-        wallet: z.string().trim().min(8).max(256),
-        confirmWallet: z.string().trim().min(8).max(256),
-      })
-      .strict(),
-  })
-  .strict();
-export type RollingPayoutRequest = z.infer<typeof rollingPayoutRequestSchema>;
-
 /** POST /admin/payouts/:payoutId/proceed body (`payoutProceedSchema`). */
 export const payoutProceedRequestSchema = z
   .object({

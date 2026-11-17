@@ -21,7 +21,6 @@ const PAYOUT = Object.freeze({
 function testPort(snapshot: PayoutSnapshot = PAYOUT) {
   const decisions: Parameters<PayoutApplicationPort["recordDecisionAtomically"]>[0][] = [];
   const port: PayoutApplicationPort = {
-    createNonScaling: () => Promise.reject(new Error("not used")),
     load: () => Promise.resolve(snapshot),
     applyTransition: () => Promise.resolve(),
     recordDecisionAtomically: (input) => {

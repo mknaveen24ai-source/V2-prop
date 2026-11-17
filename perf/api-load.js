@@ -179,13 +179,13 @@ export default function () {
         "/api/v1/payouts",
         {
           fundedAccountId: state.funded,
-          requestedAmount: "1.00",
+          requestedAmount: "1.00000000",
           password: __ENV.SEED_PASSWORD,
           destination: {
             asset: "USDT",
             network: "TRC20",
-            wallet: "TPerfWallet000000000000000000000",
-            confirmWallet: "TPerfWallet000000000000000000000",
+            wallet: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+            confirmWallet: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
           },
         },
         "payout-request",

@@ -140,6 +140,154 @@ describe("D-53 USDT amount rounded up to the token's decimals", () => {
 });
 
 /**
+ * P-08 (D-89): a BTC quantity is the trader net divided by the recorded BTC/USD rate, rounded down
+ * or up to 8 decimals. The oracle below is independent of the implementation: plain BigInt
+ * integers in satoshis and 10^-8 USD units, `Q*R` against `N*10^8`, no Decimal at all.
+ */
+const UNITS = 100_000_000n;
+const units = (value: string): bigint => {
+  const [whole = "0", fraction = ""] = value.split(".");
+  if (fraction.length > 8) throw new Error(`oracle: more than 8 decimals in ${value}`);
+  return BigInt(whole) * UNITS + BigInt(fraction.padEnd(8, "0"));
+};
+const fromUnits = (value: bigint): string =>
+  `${value / UNITS}.${(value % UNITS).toString().padStart(8, "0")}`;
+/** |Q*R - N| < 1 sat * R, all scaled by 10^16 into integers. */
+const oracleAccepts = (quantity: string, rate: string, net: string): boolean => {
+  const difference = units(quantity) * units(rate) - units(net) * UNITS;
+  return (difference < 0n ? -difference : difference) < units(rate);
+};
+/** floor8(N / R) in satoshis, by integer division. */
+const oracleFloor = (net: string, rate: string): bigint => (units(net) * UNITS) / units(rate);
+
+describe("P-08 BTC quantity matches trader net at the recorded rate", () => {
+  const btc = PAYOUT_RAILS.BITCOIN_MAINNET;
+  const paid = (net: string, assetQuantity: string, btcUsdRate: string) =>
+    validatePaidAmount(btc, { trader_net_amount: net }, { assetQuantity, btcUsdRate });
+  const MISMATCH = "PAYOUT_BTC_QUANTITY_RATE_MISMATCH";
+
+  it("on the satoshi grid accepts only N/R, and refuses one satoshi either side (strict boundary)", () => {
+    // 60 / 100000 = 0.0006 exactly; 0.00060001 * 100000 - 60 = 0.001 = 1 sat * rate: refused.
+    expect(paid("60.00000000", "0.00060000", "100000.00000000")).toEqual({
+      assetQuantity: "0.00060000",
+      btcUsdRate: "100000.00000000",
+    });
+    for (const quantity of ["0.00060001", "0.00059999"]) {
+      expect(oracleAccepts(quantity, "100000.00000000", "60.00000000"), quantity).toBe(false);
+      expect(() => paid("60.00000000", quantity, "100000.00000000"), quantity).toThrow(MISMATCH);
+    }
+  });
+
+  it("off the grid accepts the floor and the ceiling, and refuses one satoshi beyond either", () => {
+    // 60 / 70000 = 0.000857142857...: floor 0.00085714, ceiling 0.00085715.
+    for (const quantity of ["0.00085714", "0.00085715"])
+      expect(paid("60.00000000", quantity, "70000.00000000").assetQuantity, quantity).toBe(
+        quantity,
+      );
+    for (const quantity of ["0.00085713", "0.00085716"])
+      expect(() => paid("60.00000000", quantity, "70000.00000000"), quantity).toThrow(MISMATCH);
+  });
+
+  it("refuses gross errors: ten times, a tenth, USD typed as BTC, and a rate typo", () => {
+    for (const quantity of ["0.00600000", "0.00006000", "60.00000000"])
+      expect(() => paid("60.00000000", quantity, "100000.00000000"), quantity).toThrow(MISMATCH);
+    expect(() => paid("60.00000000", "0.00060000", "10000.00000000")).toThrow(MISMATCH);
+    expect(() => paid("60.00000000", "0.00060000", "1000000.00000000")).toThrow(MISMATCH);
+  });
+
+  it("refuses a quantity off the 8-decimal satoshi grid even when it lies between floor and ceiling", () => {
+    expect(() => paid("60.00000000", "0.000857145", "70000.00000000")).toThrow(MISMATCH);
+    expect(() => paid("60.00000000", "0.000600001", "100000.00000000")).toThrow(MISMATCH);
+    // Trailing zeros are not extra decimals.
+    expect(paid("60.00000000", "0.0006000000", "100000.00000000").assetQuantity).toBe(
+      "0.0006000000",
+    );
+  });
+
+  it("refuses a rate outside NUMERIC(24,8) with the stable code, not an internal error", () => {
+    expect(() => paid("60.00000000", "0.00000001", "10000000000000000.00000000")).toThrow(MISMATCH);
+  });
+
+  it("matches the BigInt oracle on large values, where 20-digit Decimal arithmetic would round", () => {
+    const cases: [string, string][] = [
+      ["9999999.99999999", "99999.99999999"],
+      ["9999999.99999999", "123456.78901234"],
+      ["1234567.89012345", "65432.10987654"],
+      ["0.00000001", "99999999.99999999"],
+      ["60.00000001", "100000.00000000"],
+      ["150.00000000", "149999.99999999"],
+    ];
+    for (const [net, rate] of cases) {
+      const floor = oracleFloor(net, rate);
+      const onGrid = floor * units(rate) === units(net) * UNITS;
+      const candidates = [floor - 1n, floor, floor + 1n, floor + 2n].filter((q) => q > 0n);
+      for (const q of candidates) {
+        const quantity = fromUnits(q);
+        const expected = q === floor || (q === floor + 1n && !onGrid);
+        expect(oracleAccepts(quantity, rate, net), `oracle ${net}/${rate} ${quantity}`).toBe(
+          expected,
+        );
+        if (expected)
+          expect(paid(net, quantity, rate).assetQuantity, `${net}/${rate} ${quantity}`).toBe(
+            quantity,
+          );
+        else
+          expect(() => paid(net, quantity, rate), `${net}/${rate} ${quantity}`).toThrow(MISMATCH);
+      }
+    }
+  });
+
+  it("keeps the existing refusals and their order, and returns the input strings unchanged", () => {
+    const payout = { trader_net_amount: "60.00000000" };
+    expect(() => validatePaidAmount(btc, payout, { assetQuantity: "0.00060000" })).toThrow(
+      "PAYOUT_BTC_RATE_REQUIRED",
+    );
+    expect(() =>
+      validatePaidAmount(btc, payout, { assetQuantity: "0.00600000", btcUsdRate: "0" }),
+    ).toThrow("PAYOUT_BTC_RATE_REQUIRED");
+    expect(() =>
+      validatePaidAmount(btc, payout, { assetQuantity: "0", btcUsdRate: "100000.00000000" }),
+    ).toThrow("PAYOUT_ASSET_QUANTITY_MISMATCH");
+    expect(() =>
+      validatePaidAmount(
+        btc,
+        { trader_net_amount: null },
+        { assetQuantity: "0.00060000", btcUsdRate: "100000.00000000" },
+      ),
+    ).toThrow("PAYOUT_INVALID_STATE");
+    expect(paid("60.00000000", "0.0006", "100000")).toEqual({
+      assetQuantity: "0.0006",
+      btcUsdRate: "100000",
+    });
+  });
+
+  it("the refusal reaches the client as a 409, like the other quantity mismatch", () => {
+    let refusal: unknown;
+    try {
+      paid("60.00000000", "0.00600000", "100000.00000000");
+    } catch (error: unknown) {
+      refusal = error;
+    }
+    const mapped = publicException(refusal);
+    expect(mapped.code).toBe(MISMATCH);
+    expect(mapped.status).toBe(409);
+    expect(mapped.status).toBe(publicException(new Error("PAYOUT_ASSET_QUANTITY_MISMATCH")).status);
+  });
+
+  it("is applied by both payout services on mark paid", () => {
+    for (const file of [
+      "drizzle-universal-payout-service.ts",
+      "drizzle-competition-prize-payout-service.ts",
+    ]) {
+      const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+      expect(source, file).toContain(
+        "validatePaidAmount(payoutRailOrRefuse(payout), payout, input)",
+      );
+    }
+  });
+});
+
+/**
  * P-09B: the wallet format of the rail is enforced in the domain, not only in the HTTP schema. Each
  * wallet below passes `normalizeWallet` (8-256 characters of A-Z a-z 0-9 : _ -) but is not a valid
  * address for the named network.

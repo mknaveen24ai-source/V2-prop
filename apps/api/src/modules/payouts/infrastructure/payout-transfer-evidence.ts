@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ErrorCode } from "@propfirm/contracts/errors";
 import type { DatabaseTransaction } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
+import { moneyFromString, RollingQuoteError } from "@propfirm/shared/pricing";
 import {
   assertPayoutProvider,
   assertPayoutRail,
@@ -104,12 +105,44 @@ export function expectedUsdtQuantity(rail: PayoutRail, net: string | null): stri
   return usdtQuantityForNet(net, rail.token.decimals);
 }
 
+/** One satoshi: the smallest BTC unit. A BTC quantity has at most 8 decimals. */
+const SATOSHI = "0.00000001";
+const BTC_DECIMALS = 8;
+
+/**
+ * D-89 (P-08): the BTC quantity is the trader net divided by the recorded BTC/USD rate, rounded
+ * down or up to whole satoshis. Checked by comparing products, never by dividing:
+ * |quantity x rate - net| < 1 satoshi x rate (strict, so a net / rate on the grid allows only that
+ * quantity). The 64-digit money Decimal (`moneyFromString`) keeps every NUMERIC(24,8) product exact;
+ * a value outside NUMERIC(24,8) cannot be recorded and is refused the same way.
+ */
+function btcQuantityMatchesNet(quantity: string, rate: string, net: string): boolean {
+  let exact;
+  try {
+    exact = {
+      quantity: moneyFromString(quantity),
+      rate: moneyFromString(rate),
+      net: moneyFromString(net),
+    };
+  } catch (error: unknown) {
+    if (error instanceof RollingQuoteError) return false;
+    throw error;
+  }
+  if (exact.quantity.decimalPlaces() > BTC_DECIMALS) return false;
+  return exact.quantity
+    .times(exact.rate)
+    .minus(exact.net)
+    .abs()
+    .lessThan(exact.rate.times(SATOSHI));
+}
+
 /**
  * D-48 / D-53: what a paid payout must show on chain. USDT: the trader net (1 USDT = 1 USD, the
  * firm pays the network fee) rounded up to the token's decimals, so the recorded quantity is that
  * value, not whatever is typed.
  * BTC: the admin records the BTC quantity and the BTC/USD rate used; the chain must match the
- * quantity, and the rate is audit evidence only.
+ * quantity, and D-89 binds the quantity to net / rate within one satoshi
+ * (`PAYOUT_BTC_QUANTITY_RATE_MISMATCH`). The rate itself is not compared with a market price.
  */
 export function validatePaidAmount(
   rail: PayoutRail,
@@ -128,6 +161,8 @@ export function validatePaidAmount(
     throw new Error("PAYOUT_BTC_RATE_REQUIRED");
   if (!decimalFromString(input.assetQuantity).greaterThan(0))
     throw new Error("PAYOUT_ASSET_QUANTITY_MISMATCH");
+  if (!btcQuantityMatchesNet(input.assetQuantity, input.btcUsdRate, payout.trader_net_amount))
+    throw new Error("PAYOUT_BTC_QUANTITY_RATE_MISMATCH");
   return { assetQuantity: input.assetQuantity, btcUsdRate: input.btcUsdRate };
 }
 

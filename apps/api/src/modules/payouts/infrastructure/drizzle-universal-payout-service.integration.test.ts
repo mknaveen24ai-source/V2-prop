@@ -502,6 +502,83 @@ describe("Day 55 Universal Funded payout persistence", () => {
     ).toEqual({ balance: "10200.00000000", ledgers: 0 });
   });
 
+  it("P-08 (D-89): refuses a BTC quantity that is not trader net / rate within one satoshi, recording nothing", async () => {
+    const wallet = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    const payout = await payouts.request({
+      userId: USER_ID,
+      fundedAccountId,
+      requestedAmount: "200.00000000",
+      destination: { asset: "BTC", network: "BITCOIN_MAINNET", wallet, confirmWallet: wallet },
+      idempotencyKey: "btc-quantity-rate",
+      passwordReentryVerified: true,
+      requestedAt: FIRST_REQUEST_AT,
+    });
+    expect(payout.traderNetAmount).toBe("120.00000000");
+    let current = payout;
+    for (const [action, reason] of [
+      ["START_REVIEW", "Evidence review started"],
+      ["APPROVE", "Evidence verified"],
+      ["MARK_PROCESSING", "Provider transfer accepted"],
+    ] as const)
+      current = await payouts.transition({
+        payoutId: payout.id,
+        expectedVersion: BigInt(current.version),
+        adminId: dutyAdmin(action),
+        action,
+        reason,
+        at: FIRST_REQUEST_AT,
+      });
+    const evidence = {
+      payoutId: payout.id,
+      expectedVersion: BigInt(current.version),
+      adminId: PAYER_ID,
+      provider: "MANUAL_FIRM_WALLET",
+      providerReference: txRef(`provider-${payout.id}`),
+      providerIdempotencyKey: `provider-key-${payout.id}`,
+      at: FIRST_REQUEST_AT,
+    };
+    const state = async () =>
+      (
+        await database.client.query(
+          `SELECT p.status, p.version::text, t.balance::text,
+                  (SELECT count(*)::int FROM payout_provider_transfers WHERE payout_id=$2) AS transfers,
+                  (SELECT count(*)::int FROM ledger_transactions WHERE source_id=$2) AS ledgers
+             FROM payout_requests p, trading_accounts t WHERE p.id=$2 AND t.id=$1`,
+          [tradingAccountId, payout.id],
+        )
+      ).rows[0];
+    const before = await state();
+    expect(before).toMatchObject({
+      status: "PROCESSING",
+      balance: "10200.00000000",
+      transfers: 0,
+      ledgers: 0,
+    });
+    // 10x net, one satoshi over the exact 0.0012, a rate typo, and USD typed as BTC.
+    for (const [assetQuantity, btcUsdRate] of [
+      ["0.01200000", "100000.00000000"],
+      ["0.00120001", "100000.00000000"],
+      ["0.00120000", "10000.00000000"],
+      ["120.00000000", "100000.00000000"],
+    ] as const)
+      await expect(
+        payouts.markPaid({ ...evidence, assetQuantity, btcUsdRate }),
+        `${assetQuantity} at ${btcUsdRate}`,
+      ).rejects.toThrow("PAYOUT_BTC_QUANTITY_RATE_MISMATCH");
+    expect(await state()).toEqual(before);
+    const paid = await payouts.markPaid({
+      ...evidence,
+      assetQuantity: "0.00120000",
+      btcUsdRate: "100000.00000000",
+    });
+    expect(paid.status).toBe("PAID");
+    expect(await state()).toMatchObject({
+      status: "PAID",
+      balance: "10000.00000000",
+      transfers: 1,
+    });
+  });
+
   it("atomically audits a funded admin adjustment, reopens authority, and replays without stale hot balances", async () => {
     // This test exercises balance adjustment arithmetic from a 300 profit, not payout eligibility.
     await setProfit("300.00000000");

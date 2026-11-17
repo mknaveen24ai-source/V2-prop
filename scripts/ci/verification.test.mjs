@@ -16,6 +16,7 @@ import {
   aggregate,
   checkFileCoverage,
   checkNeeds,
+  coverageSuites,
   discoverApplicationTests,
   groups,
   root,
@@ -61,7 +62,7 @@ function fixture(directory) {
         selected,
         exit: 0,
         passed: count,
-        command: `${script}${suite.shards ? ` --shard=${shard}/${shards}` : ""}`,
+        command: `${script}${coverageSuites.has(name) ? " --coverage" : ""}${suite.shards ? ` --shard=${shard}/${shards}` : ""}`,
       });
       save(resolve(directory, `${id}.report.json`), {
         success: true,
@@ -163,6 +164,18 @@ const mutations = {
       const path = resolve(dir, `web-${shard}.record.json`);
       const record = JSON.parse(readFileSync(path, "utf8"));
       record.full.push("missing.test.ts");
+      save(path, record);
+    }
+  },
+  "coverage flag dropped from a coverage suite command": (dir) => {
+    for (const [file, flag] of [
+      ["engine-1", " --coverage"],
+      ["database-1", " --coverage"],
+    ]) {
+      const path = resolve(dir, `${file}.record.json`);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      assert.ok(record.command.includes(flag), file);
+      record.command = record.command.replace(flag, "");
       save(path, record);
     }
   },
@@ -371,4 +384,23 @@ test("same-run build artifacts require API, Engine, Worker and database outputs"
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("coverage suites run the package coverage script and shards leave thresholds to the merge step", () => {
+  assert.deepEqual([...coverageSuites].sort(), ["api", "database", "engine", "shared"]);
+  const source = readFileSync(resolve(root, "scripts/ci/tests.mjs"), "utf8");
+  for (const name of coverageSuites) {
+    const scripts = JSON.parse(
+      readFileSync(resolve(root, suites[name].dir, "package.json"), "utf8"),
+    ).scripts;
+    assert.equal(scripts["test:coverage"], `${scripts.test} --coverage`, name);
+    assert.equal(suites[name].integration, undefined, name);
+  }
+  // Sharded coverage suites must write blob reports and be merged once; the sharded run
+  // alone must never enforce (or be trusted for) whole-suite thresholds.
+  assert.ok(suites.api.shards && suites.engine.shards);
+  assert.match(source, /--reporter=blob --outputFile\.blob=/);
+  assert.match(source, /--merge-reports=\$\{quote\(blobDir\)\} --coverage/);
+  assert.match(source, /--coverage\.thresholds\.lines=0/);
+  assert.match(source, /Missing coverage blob reports/);
 });

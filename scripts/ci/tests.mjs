@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
@@ -41,6 +42,12 @@ export const suites = {
     script: "test:qualification:integration",
   },
 };
+
+// Suites whose unit run also enforces the coverage thresholds in their Vitest config (T-02).
+// Unsharded suites enforce them in the run itself. Sharded suites write blob reports with
+// coverage data, then one merge step enforces the thresholds over the whole suite, because a
+// single shard covers only part of the code.
+export const coverageSuites = new Set(["engine", "api", "database", "shared"]);
 
 export const groups = {
   "web-1": [["web", 1]],
@@ -104,6 +111,34 @@ function command(name) {
   ];
   assert.match(script, /^vitest run(?: |$)/, `Unsupported test script: ${name}`);
   return script;
+}
+
+// The unit command, plus `--coverage` for coverage suites. The package must keep
+// `test:coverage` equal to `test --coverage`, so the thresholds CI enforces are the package's own.
+function unitCommand(name) {
+  const script = command(name);
+  if (!coverageSuites.has(name)) return script;
+  const pkg = readJson(resolve(root, suites[name].dir, "package.json")).scripts;
+  assert.equal(pkg["test:coverage"], `${script} --coverage`, `test:coverage drifted: ${name}`);
+  return `${script} --coverage`;
+}
+
+// A shard sees only part of the code, so its own thresholds are switched off. The merge step
+// enforces the real ones.
+const SHARD_NO_THRESHOLDS =
+  " --coverage.thresholds.lines=0 --coverage.thresholds.branches=0" +
+  " --coverage.thresholds.functions=0 --coverage.thresholds.statements=0";
+
+// Vitest exits 0 when a merge holds no coverage at all ("Unknown% (0/0)"). Read the summary the
+// configs emit and reject an empty one.
+function assertCoverageNotEmpty(name) {
+  const path = resolve(root, suites[name].dir, "coverage", "coverage-summary.json");
+  assert.ok(existsSync(path), `Merged coverage is empty: ${name}`);
+  const { total } = readJson(path);
+  assert.ok(
+    total?.lines?.total > 0 && total?.functions?.total > 0,
+    `Merged coverage is empty: ${name}`,
+  );
 }
 
 function execute(script, cwd) {
@@ -206,12 +241,17 @@ export async function run(group, directory) {
     const suite = suites[name];
     const cwd = resolve(root, suite.dir);
     const key = id(name, shard);
-    const script = command(name);
+    const script = unitCommand(name);
+    const blobDir = resolve(directory, "..", "coverage-blobs", name);
+    const sharded = coverageSuites.has(name) && suite.shards;
+    if (sharded && shard === 1) rmSync(blobDir, { recursive: true, force: true });
+    if (coverageSuites.has(name) && !suite.shards)
+      rmSync(resolve(cwd, "coverage"), { recursive: true, force: true });
     const shardFlag = suite.shards ? ` --shard=${shard}/${suite.shards}` : "";
     const fullPath = resolve(directory, `${key}.full.json`);
     const selectedPath = resolve(directory, `${key}.selected.json`);
     const reportPath = resolve(directory, `${key}.report.json`);
-    const list = script.replace(/^vitest run/, "vitest list --filesOnly");
+    const list = command(name).replace(/^vitest run/, "vitest list --filesOnly");
     execute(`${list} --json=${quote(fullPath)}`, cwd);
     // In 4.1.11 through 5.0.5, list --filesOnly ignores --shard. Use the installed public
     // sequencer, then independently compare its prediction with executed files.
@@ -247,9 +287,10 @@ export async function run(group, directory) {
     // Prerequisites are built once and validated before this wrapper runs.
     // The package's exact Vitest script body, flags, filters and config are retained.
     execute(
-      `${script}${shardFlag} --reporter=verbose --reporter=json --includeTaskLocation --outputFile.json=${quote(reportPath)}`,
+      `${script}${shardFlag}${sharded ? SHARD_NO_THRESHOLDS : ""} --reporter=verbose --reporter=json --includeTaskLocation --outputFile.json=${quote(reportPath)}${sharded ? ` --reporter=blob --outputFile.blob=${quote(resolve(blobDir, `${key}.blob.json`))}` : ""}`,
       cwd,
     );
+    if (coverageSuites.has(name) && !suite.shards) assertCoverageNotEmpty(name);
     const report = readJson(reportPath);
     for (const file of report.testResults) file.name = normalize(file.name);
     record.exit = 0;
@@ -257,6 +298,23 @@ export async function run(group, directory) {
     writeJson(reportPath, report);
     writeJson(recordPath, record);
     console.log(`${key}: ${record.passed} passed; ${record.selected.length} files`);
+  }
+  // Enforce the coverage thresholds once per sharded suite, over all of its shards.
+  for (const name of new Set(groups[group].map(([suiteName]) => suiteName))) {
+    const suite = suites[name];
+    if (!coverageSuites.has(name) || !suite.shards) continue;
+    const blobDir = resolve(directory, "..", "coverage-blobs", name);
+    const blobs = existsSync(blobDir)
+      ? readdirSync(blobDir).filter((file) => file.endsWith(".blob.json"))
+      : [];
+    assert.equal(blobs.length, suite.shards, `Missing coverage blob reports: ${name}`);
+    rmSync(resolve(root, suite.dir, "coverage"), { recursive: true, force: true });
+    execute(
+      `vitest run --merge-reports=${quote(blobDir)} --coverage --reporter=dot`,
+      resolve(root, suite.dir),
+    );
+    assertCoverageNotEmpty(name);
+    console.log(`${name}: coverage thresholds met over ${suite.shards} shards`);
   }
 }
 
@@ -299,7 +357,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
       assert.equal(record.id, id(name, record.shard));
       assert.equal(
         record.command,
-        `${command(name)}${suite.shards ? ` --shard=${record.shard}/${suite.shards}` : ""}`,
+        `${unitCommand(name)}${suite.shards ? ` --shard=${record.shard}/${suite.shards}` : ""}`,
       );
       assert.deepEqual(record.full, full, `Inconsistent discovery: ${name}`);
       const reportFile = files.find((file) => file.endsWith(`/${record.id}.report.json`));

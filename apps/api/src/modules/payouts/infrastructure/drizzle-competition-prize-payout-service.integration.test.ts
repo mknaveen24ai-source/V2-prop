@@ -217,8 +217,8 @@ describe("Competition cash prize payout authority", () => {
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",
-        wallet: "TWallet_Competition_123",
-        confirmWallet: "TWallet_Competition_123",
+        wallet: "TTDWBpr5SCz8qtosoYrGryAyDN9uyVwKtb",
+        confirmWallet: "TTDWBpr5SCz8qtosoYrGryAyDN9uyVwKtb",
       },
       idempotencyKey,
       passwordReentryVerified: true,
@@ -539,8 +539,8 @@ describe("Competition cash prize payout authority", () => {
         destination: {
           asset: "USDT",
           network: "TRON_TRC20",
-          wallet: "TWallet_Competition_123",
-          confirmWallet: "TWallet_Competition_123",
+          wallet: "TTDWBpr5SCz8qtosoYrGryAyDN9uyVwKtb",
+          confirmWallet: "TTDWBpr5SCz8qtosoYrGryAyDN9uyVwKtb",
         },
         idempotencyKey: key,
         passwordReentryVerified: true,

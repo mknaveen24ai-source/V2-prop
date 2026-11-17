@@ -16,7 +16,7 @@ export const suites = {
   boundaries: { dir: ".", count: 15 },
   web: { dir: "apps/web", count: 686, shards: 2 },
   engine: { dir: "apps/engine", count: 1066, shards: 2 },
-  api: { dir: "apps/api", count: 1475, shards: 2 },
+  api: { dir: "apps/api", count: 1481, shards: 2 },
   admin: { dir: "apps/admin", count: 291 },
   marketing: { dir: "apps/marketing", count: 107 },
   support: { dir: "apps/support", count: 54 },

@@ -449,8 +449,8 @@ describe("L-02 / G-02 privacy service", () => {
       destination: {
         asset: "USDT",
         network: "TRC20",
-        wallet: "TXprivacyFixtureWalletAddress123456",
-        confirmWallet: "TXprivacyFixtureWalletAddress123456",
+        wallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
+        confirmWallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
       },
       idempotencyKey: randomUUID(),
       passwordReentryVerified: true,
@@ -603,7 +603,7 @@ describe("L-02 / G-02 privacy service", () => {
         trader_net_amount: "180.00000000",
         status: "PAID",
         network: "TRON_TRC20",
-        walletAddress: "TXprivacyFixtureWalletAddress123456",
+        walletAddress: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
       });
       expect(payoutsFile.transfers[0]).toMatchObject({ asset_quantity: "180.00000000" });
       expect(payoutsFile.statusHistory.length).toBeGreaterThan(3);
@@ -742,8 +742,8 @@ describe("L-02 / G-02 privacy service", () => {
         destination: {
           asset: "USDT",
           network: "TRC20",
-          wallet: "TXprivacyFixtureWalletAddress123456",
-          confirmWallet: "TXprivacyFixtureWalletAddress123456",
+          wallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
+          confirmWallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
         },
         idempotencyKey: randomUUID(),
         passwordReentryVerified: true,
@@ -1231,8 +1231,8 @@ describe("L-02 / G-02 privacy service", () => {
         destination: {
           asset: "USDT",
           network: "TRC20",
-          wallet: "TXprivacyFixtureWalletAddress123456",
-          confirmWallet: "TXprivacyFixtureWalletAddress123456",
+          wallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
+          confirmWallet: "TNoiM4hepx8NXisXj9Z65Bec6wNYbrxnSU",
         },
         idempotencyKey: randomUUID(),
         passwordReentryVerified: true,

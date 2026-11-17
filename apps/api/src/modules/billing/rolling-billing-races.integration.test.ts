@@ -54,7 +54,7 @@ import { RollingBillingService } from "./rolling-billing-service.js";
 import { LegacyBillingRetirement } from "./legacy-billing-retirement.js";
 
 const WEEK_HOURS = 168;
-const WALLET = "TXraceMatrixWalletAddress00000001";
+const WALLET = "TSRCTF8khRSFmBwC7aWuYNnLTS7S2gcBYB";
 const destination = {
   asset: "USDT" as const,
   network: "TRC20",

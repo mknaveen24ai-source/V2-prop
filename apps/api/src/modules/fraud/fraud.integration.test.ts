@@ -44,7 +44,7 @@ const READER_ID = "56000000-0000-4000-8000-000000000006";
 const NO_PERMISSION_ID = "56000000-0000-4000-8000-000000000007";
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
 const REQUESTED_AT = new Date("2026-09-12T09:00:00.000Z");
-const WALLET = "TWallet_Universal_123";
+const WALLET = "TCF76vaZ2BcUPMBRdPEkCKo8f5o3LZZT51";
 
 /** The payout services' F-03 gates are not under test here: both pass. */
 const compliancePasses = {

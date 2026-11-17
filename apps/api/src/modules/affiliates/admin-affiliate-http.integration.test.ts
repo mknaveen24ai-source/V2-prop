@@ -44,7 +44,7 @@ import {
 
 const PASSWORD = "correct horse battery staple";
 const T0 = new Date("2026-11-03T12:00:00.000Z");
-const WALLET = "TXhttpFixtureWalletAddress00000001";
+const WALLET = "TES1Awy1Y5pLgJinkACGC6YpEgbcAo4nQs";
 const hex = (seed: string) => seed.repeat(64).slice(0, 64);
 
 interface Seeded {

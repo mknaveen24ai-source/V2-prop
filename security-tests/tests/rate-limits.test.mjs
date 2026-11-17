@@ -66,8 +66,8 @@ describe("[S-07] per-account rate limits on abuse-prone mutations", () => {
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",
-        wallet: "TRateLimitWallet0001",
-        confirmWallet: "TRateLimitWallet0001",
+        wallet: "TChMozZSfdHUjtX8ZjLzMCVbudf1gJ9qUj",
+        confirmWallet: "TChMozZSfdHUjtX8ZjLzMCVbudf1gJ9qUj",
       },
     };
     expectLimitedOnlyAtTheEnd(

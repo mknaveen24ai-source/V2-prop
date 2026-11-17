@@ -304,8 +304,8 @@ describe("rolling billing and affiliate own reads (PostgreSQL)", () => {
         destination: {
           asset: "USDT",
           network: "TRC20",
-          wallet: "TXfixtureWalletAddress000000000001",
-          confirmWallet: "TXfixtureWalletAddress000000000001",
+          wallet: "TFEkR6zNmD3JzRTSuRPDDjWx8QnfxG6Egv",
+          confirmWallet: "TFEkR6zNmD3JzRTSuRPDDjWx8QnfxG6Egv",
         },
         idempotencyKey: "read-test-withdrawal-1",
       });
@@ -322,7 +322,7 @@ describe("rolling billing and affiliate own reads (PostgreSQL)", () => {
         status: "REQUESTED",
         amount: "100.00000000",
       });
-      expect(JSON.stringify(read)).not.toMatch(/wallet_address|TXfixtureWallet/);
+      expect(JSON.stringify(read)).not.toMatch(/wallet_address|TFEkR6zNmD3JzRTSuRPDDjWx8QnfxG6Egv/);
     });
   });
 });

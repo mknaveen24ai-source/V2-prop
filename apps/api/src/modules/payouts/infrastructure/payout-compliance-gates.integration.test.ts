@@ -205,8 +205,8 @@ describe("F-03 payout compliance gates", () => {
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",
-        wallet: "TWallet_Gates_123",
-        confirmWallet: "TWallet_Gates_123",
+        wallet: "TFDNKt8GxaKf2g7N1U4wnU9aVTwU5Siq7K",
+        confirmWallet: "TFDNKt8GxaKf2g7N1U4wnU9aVTwU5Siq7K",
       },
       idempotencyKey: key,
       passwordReentryVerified: true,

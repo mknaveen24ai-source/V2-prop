@@ -71,8 +71,8 @@ describe("rolling payout lock-barrier races", () => {
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",
-        wallet: "TWallet_Universal_123",
-        confirmWallet: "TWallet_Universal_123",
+        wallet: "TCF76vaZ2BcUPMBRdPEkCKo8f5o3LZZT51",
+        confirmWallet: "TCF76vaZ2BcUPMBRdPEkCKo8f5o3LZZT51",
       },
     });
   const transition = (

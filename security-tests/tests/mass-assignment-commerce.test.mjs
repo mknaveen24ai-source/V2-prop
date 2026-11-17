@@ -82,7 +82,12 @@ describe("[Mass assignment] privileged fields in mutation bodies", () => {
         fundedAccountId: t.fundedAccountId,
         requestedAmount: "1.00000000",
         password: PASSWORD,
-        destination: { asset: "USDT", network: "TRC20", wallet: "TQ1", confirmWallet: "TQ1" },
+        destination: {
+          asset: "USDT",
+          network: "TRC20",
+          wallet: "TLvwJDLhiBc2d6gXsf8dNdPZD6THwmE3DQ",
+          confirmWallet: "TLvwJDLhiBc2d6gXsf8dNdPZD6THwmE3DQ",
+        },
         [field]: value,
       },
       idem(),

@@ -20,7 +20,7 @@ import {
 } from "./affiliate-test-fixtures.js";
 
 const T0 = new Date("2026-11-03T12:00:00.000Z"); // a Tuesday
-const WALLET = "TXfixtureWalletAddress000000000001";
+const WALLET = "TFEkR6zNmD3JzRTSuRPDDjWx8QnfxG6Egv";
 const destination = (wallet = WALLET) => ({
   asset: "USDT" as const,
   network: "TRC20",
@@ -205,7 +205,7 @@ describe("affiliate withdrawals (V50)", () => {
       code: "IDEMPOTENCY_CONFLICT",
     });
     await expect(
-      request("100.00000000", "replay-key-0001", "TXotherWalletAddress00000000000002"),
+      request("100.00000000", "replay-key-0001", "TBdr7E9UK66ueBTwujsB4mFaqkP84MwG1d"),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
     // 20 left: a further 100 is refused, and exactly one row exists.
     await expect(request("100.00000000", "second-key-0002")).rejects.toMatchObject({

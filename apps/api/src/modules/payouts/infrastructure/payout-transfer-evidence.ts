@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import type { ErrorCode } from "@propfirm/contracts/errors";
 import type { DatabaseTransaction } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   assertPayoutProvider,
   assertPayoutRail,
   assertPayoutTxReference,
+  isValidPayoutWalletAddress,
+  PayoutDomainError,
   resolvePayoutRail,
   type ImmutablePayoutDestination,
   type PayoutRail,
@@ -13,11 +16,18 @@ import {
 /**
  * P-02 (D-05): the destination as the payout stores it, with the network in its canonical form
  * (TRC20, tron, TRON_TRC20 all become TRON_TRC20). Refuses asset/network pairs outside the rail.
+ * P-09B: also refuses a wallet that is not a valid address for that network, so a service path
+ * that skips the HTTP schema cannot store one (`PAYOUT_DESTINATION_INVALID`).
  */
 export function canonicalPayoutDestination(
   destination: ImmutablePayoutDestination,
 ): ImmutablePayoutDestination {
   const rail = assertPayoutRail(destination.asset, destination.network);
+  if (!isValidPayoutWalletAddress(destination.asset, rail.network, destination.walletNormalized))
+    throw new PayoutDomainError(
+      "PAYOUT_DESTINATION_INVALID" as ErrorCode,
+      "Payout wallet is invalid",
+    );
   return Object.freeze({ ...destination, network: rail.network });
 }
 

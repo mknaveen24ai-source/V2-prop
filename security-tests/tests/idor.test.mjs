@@ -95,7 +95,12 @@ describe("[IDOR] trader A against trader B's resources", () => {
           fundedAccountId: b.fundedAccountId,
           requestedAmount: "1.00000000",
           password: "Security-Suite-Password-1!",
-          destination: { asset: "USDT", network: "TRC20", wallet: "TXYZ", confirmWallet: "TXYZ" },
+          destination: {
+            asset: "USDT",
+            network: "TRC20",
+            wallet: "THkVAvcZd3WJQv3hSBFfhLm6nNpGKFUgyN",
+            confirmWallet: "THkVAvcZd3WJQv3hSBFfhLm6nNpGKFUgyN",
+          },
         },
         idem(),
       ),

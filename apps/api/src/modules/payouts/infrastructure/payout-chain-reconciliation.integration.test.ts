@@ -619,11 +619,44 @@ describe("P-02 payout chain reconciliation", () => {
     );
 
     it("treats a destination that is not a valid address for its chain as DESTINATION_UNPARSEABLE", async () => {
-      const payout = await request("unparseable", REQUEST_AT, {
-        asset: "USDT",
-        network: "TRC20",
-        wallet: "TWallet_not_a_real_address_123",
-      });
+      const legacyWallet = "TWallet_not_a_real_address_123";
+      // P-09B: the request service now refuses this wallet before writing anything.
+      await expect(
+        (async () =>
+          request("unparseable-refused", REQUEST_AT, {
+            asset: "USDT",
+            network: "TRC20",
+            wallet: legacyWallet,
+          }))(),
+      ).rejects.toMatchObject({ code: "PAYOUT_DESTINATION_INVALID" });
+      expect((await database.client.query("SELECT 1 FROM payout_requests", [])).rowCount).toBe(0);
+      // A row stored before P-09B: the service's own row, with every column derived from the
+      // wallet (ciphertext, hash, request fingerprint) written exactly as it wrote them for this one.
+      const payout = await request("unparseable", REQUEST_AT);
+      const legacyFingerprint = createHash("sha256")
+        .update(
+          JSON.stringify({
+            fundedAccountId,
+            requestedAmount: "100.00000000",
+            destination: { asset: "USDT", network: "TRON_TRC20", walletNormalized: legacyWallet },
+          }),
+          "utf8",
+        )
+        .digest("hex");
+      const planted = await database.client.query(
+        `UPDATE payout_requests
+            SET wallet_address_encrypted=$2, wallet_normalized_hash=$3,
+                eligibility_snapshot=jsonb_set(eligibility_snapshot,'{requestFingerprint}',to_jsonb($4::text))
+          WHERE id=$1 AND network='TRON_TRC20' AND status='REQUESTED'
+            AND eligibility_snapshot ? 'requestFingerprint'`,
+        [
+          payout.id,
+          cipher.encrypt(legacyWallet),
+          createHash("sha256").update(JSON.stringify(legacyWallet), "utf8").digest("hex"),
+          legacyFingerprint,
+        ],
+      );
+      expect(planted.rowCount).toBe(1);
       const paid = await markPaid(await toProcessing(payout));
       clock = new Date(PAID_AT.getTime() + minutes(5));
       expect(await reconciliation.runBatch()).toMatchObject({ mismatched: 1 });

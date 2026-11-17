@@ -756,3 +756,21 @@ Founder decision (2026-11-16, question dialog, eleventh session), for [the produ
 - GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 to D-87 continue). The feature branch may be pushed when no pull request is open for it.
 
 None of this grants deployment authority.
+
+## D-89 BTC payout quantity within one satoshi of net ÷ rate; GitHub minutes still out (2026-11-17)
+
+Founder decision (2026-11-17, question dialog, twelfth session), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- Row P-08: when an admin records a paid BTC payout, the BTC quantity must be within one satoshi (0.00000001 BTC) of the trader's net USD amount divided by the recorded BTC/USD rate, either rounding to 8 decimals. Check in exact decimals by comparing products, never by dividing: `|quantity × rate − net| < 0.00000001 × rate`. Anything else is refused. The trader receives at most one satoshi less than net (under 0.002 USD at today's prices); a wrong decimal place, a wrong rate or a USD figure typed as BTC is refused. This adds a tolerance to D-48 ("exact trader net") for BTC only; USDT stays under D-53. The rate itself is still typed by the admin and is not compared with a market price.
+- GitHub Actions minutes are still used up (asked again on 2026-11-17): no pull request and no push to main (D-84 to D-88 continue). The feature branch may be pushed when no pull request is open for it.
+
+None of this grants deployment authority.
+
+## D-90 Sanctions and PEP matches stay until cleared; admin two-factor key rotation policy (2026-11-17)
+
+Founder decision (2026-11-17, question dialogs, twelfth session), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- Row F-04 (sanctions and PEP screening): a recorded match applies to the person, not only to one KYC case: it blocks payouts and KYC approvals on all of that user's cases. A later screening result of NO_MATCH does not clear it by itself. Any admin with KYC review rights may clear a match, but only with the reason code FALSE_POSITIVE_CLEARED, and the audit record names the match that was cleared and the reason codes (no second approver; consistent with D-23). A match that an admin has marked as a confirmed hit can never be cleared. This is implemented now, before counsel review, because it only makes the gate stricter; counsel may still review it (LEGAL_REVIEW.md sign-off stays open).
+- Row S-15 (admin two-factor secrets): the encryption key is rotated only after a suspected leak or a change of key holder, plus one rotation rehearsal before launch; no fixed schedule. A forced two-factor re-enrolment tool (needed if both the key and a database copy leak) is a separate later row, S-15B. Binding each stored secret to its admin account is a later row, S-15C, not part of S-15.
+
+None of this grants deployment authority.

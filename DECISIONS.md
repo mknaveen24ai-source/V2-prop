@@ -774,3 +774,11 @@ Founder decision (2026-11-17, question dialogs, twelfth session), for [the produ
 - Row S-15 (admin two-factor secrets): the encryption key is rotated only after a suspected leak or a change of key holder, plus one rotation rehearsal before launch; no fixed schedule. A forced two-factor re-enrolment tool (needed if both the key and a database copy leak) is a separate later row, S-15B. Binding each stored secret to its admin account is a later row, S-15C, not part of S-15.
 
 None of this grants deployment authority.
+
+## D-91 A sanctions or PEP match in force also blocks funded account creation and activation (2026-11-18)
+
+Founder decision (2026-11-18, question dialog, thirteenth session), for row F-04B of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- A sanctions or PEP match that is in force for a person (D-90: not cleared with FALSE_POSITIVE_CLEARED, or a confirmed hit) blocks the creation and the activation of a funded account for that person, not only payouts and KYC approvals. This covers a match recorded after KYC approval, for example when a risk hold is lifted later. The account can be created once an admin clears the match under D-90.
+
+None of this grants deployment authority.

@@ -24,8 +24,10 @@ export type KycScreeningOutcome = (typeof KYC_SCREENING_OUTCOMES)[number];
 export type KycScreeningList = (typeof KYC_SCREENING_LISTS)[number];
 
 /** F-03 (migration 0054, D-17 / D-42): the founder's recorded sanctions and PEP screening of a KYC
- * submission. Codes only: no names, no free text, no personal data. Append-only; the latest row of
- * a case decides whether payouts may be released. */
+ * submission. Codes only: no names, no free text, no personal data. Append-only. F-04 (D-90): a
+ * match applies to the person (all of the user's cases) and stays in force until a strictly later
+ * NO_MATCH carrying FALSE_POSITIVE_CLEARED; a match with CONFIRMED_HIT never clears. A later plain
+ * NO_MATCH does not clear a match (apps/api compliance/domain/screening-state.ts decides). */
 export const kycScreeningAttestations = pgTable(
   "kyc_screening_attestations",
   {

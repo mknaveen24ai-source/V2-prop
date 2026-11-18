@@ -134,7 +134,10 @@ export class ComplianceGates implements PayoutComplianceCheck, PayoutRequestComp
       ["KYC", evidence.country],
     ]);
     this.#assertAdult(evidence);
-    await this.#screener.assertScreened(executor, { kycCaseId: evidence.kycCaseId });
+    await this.#screener.assertScreened(executor, {
+      kycCaseId: evidence.kycCaseId,
+      userId: input.userId,
+    });
   }
 
   #assertAdult(evidence: KycSubmissionEvidence): void {

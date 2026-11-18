@@ -254,13 +254,33 @@ describe("F-03 payout compliance gates", () => {
       USER_ID,
     ]);
 
-  const attest = (outcome: string, listsChecked: readonly string[], at: Date) =>
+  const attest = (
+    outcome: string,
+    listsChecked: readonly string[],
+    at: Date,
+    options: {
+      readonly reasonCodes?: readonly string[];
+      readonly id?: string;
+      readonly caseId?: string;
+      readonly submissionId?: string;
+    } = {},
+  ) =>
     database.client.query(
       `INSERT INTO kyc_screening_attestations
          (id,kyc_case_id,kyc_submission_id,admin_id,outcome,lists_checked,reason_codes,attested_at)
-       VALUES (gen_random_uuid(),$1,$2,$3,$4,$5::text[],'{}'::text[],$6)`,
-      [kycCaseId, kycSubmissionId, ADMIN_ID, outcome, listsChecked, at],
+       VALUES (COALESCE($7::uuid,gen_random_uuid()),$1,$2,$3,$4,$5::text[],$6::text[],$8)`,
+      [
+        options.caseId ?? kycCaseId,
+        options.submissionId ?? kycSubmissionId,
+        ADMIN_ID,
+        outcome,
+        listsChecked,
+        options.reasonCodes ?? [],
+        options.id ?? null,
+        at,
+      ],
     );
+  const FALSE_POSITIVE = { reasonCodes: ["FALSE_POSITIVE_CLEARED"] } as const;
 
   describe("payout request", () => {
     it("accepts an allowed country and an adult, and the stub passes in test", async () => {
@@ -426,10 +446,132 @@ describe("F-03 payout compliance gates", () => {
       await expect(step(service, approved, "MARK_PROCESSING")).rejects.toMatchObject({
         code: "SANCTIONS_MATCH_RECORDED",
       });
-      // Clearing is a new, later attestation (the table is append-only).
+      // F-04 (D-90): a later plain NO_MATCH does not clear a recorded match.
       await attest("NO_MATCH", ["SANCTIONS_UN", "PEP"], new Date("2026-09-04T09:00:00.000Z"));
+      await expect(step(service, approved, "MARK_PROCESSING")).rejects.toMatchObject({
+        code: "SANCTIONS_MATCH_RECORDED",
+      });
+      // Clearing is a new, later attestation with FALSE_POSITIVE_CLEARED (the table is append-only).
+      await attest(
+        "NO_MATCH",
+        ["SANCTIONS_UN", "PEP"],
+        new Date("2026-09-04T09:00:01.000Z"),
+        FALSE_POSITIVE,
+      );
       await expect(step(service, approved, "MARK_PROCESSING")).resolves.toMatchObject({
         status: "PROCESSING",
+      });
+    });
+
+    /** Request, review, approve and mark processing with a clear screening recorded at 09-02. */
+    async function processingPayout(service: DrizzleUniversalPayoutService, key: string) {
+      await attest("NO_MATCH", ["SANCTIONS_OFAC", "PEP"], new Date("2026-09-02T09:00:00.000Z"));
+      return step(
+        service,
+        await step(
+          service,
+          await step(service, await request(service, key), "START_REVIEW"),
+          "APPROVE",
+        ),
+        "MARK_PROCESSING",
+      );
+    }
+
+    function markPaid(service: DrizzleUniversalPayoutService, processing: Payout) {
+      return service.markPaid({
+        payoutId: processing.id,
+        expectedVersion: BigInt(processing.version),
+        adminId: PAYER_ID,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`f04-${processing.id}`),
+        providerIdempotencyKey: `f04-key-${processing.id}`,
+        assetQuantity: processing.traderNetAmount ?? "",
+        at: REQUESTED_AT,
+      });
+    }
+
+    it("F-04: a match recorded after a clearance needs a new clearance; a plain no-match does not do it", async () => {
+      const service = payoutsWith({ adapter: "manual" });
+      const processing = await processingPayout(service, "f04-reflag");
+      await attest("POSSIBLE_MATCH", ["PEP"], new Date("2026-09-03T09:00:00.000Z"));
+      await attest(
+        "NO_MATCH",
+        ["SANCTIONS_OFAC", "PEP"],
+        new Date("2026-09-04T09:00:00.000Z"),
+        FALSE_POSITIVE,
+      );
+      await attest("PEP_MATCH", ["PEP"], new Date("2026-09-05T09:00:00.000Z"));
+      await attest("NO_MATCH", ["SANCTIONS_OFAC", "PEP"], new Date("2026-09-06T09:00:00.000Z"));
+      await expect(markPaid(service, processing)).rejects.toMatchObject({
+        code: "SANCTIONS_MATCH_RECORDED",
+      });
+    });
+
+    it("F-04: a clearance with the same timestamp as the match does not clear it", async () => {
+      const service = payoutsWith({ adapter: "manual" });
+      const processing = await processingPayout(service, "f04-tie");
+      const tie = new Date("2026-09-03T09:00:00.000Z");
+      // The ids make the clearance sort last under the old "newest row wins" ordering.
+      await attest("SANCTIONS_MATCH", ["SANCTIONS_OFAC"], tie, {
+        id: "00000000-0000-4000-8000-000000000001",
+      });
+      await attest("NO_MATCH", ["SANCTIONS_OFAC", "PEP"], tie, {
+        ...FALSE_POSITIVE,
+        id: "ffffffff-ffff-4fff-bfff-ffffffffffff",
+      });
+      await expect(markPaid(service, processing)).rejects.toMatchObject({
+        code: "SANCTIONS_MATCH_RECORDED",
+      });
+    });
+
+    it("F-04 (D-90 per person): a match on another KYC case of the same user blocks the payout until cleared", async () => {
+      const service = payoutsWith({ adapter: "manual" });
+      const otherCaseId = randomUUID();
+      await database.client.query(
+        `INSERT INTO kyc_cases
+           (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
+         VALUES ($1,$2,'COMPETITION',NULL,'REJECTED',$3,$3,$3,3)`,
+        [otherCaseId, USER_ID, ACTIVATED_AT],
+      );
+      const otherSubmissionId = await seedKycEvidence(database.client, {
+        kycCaseId: otherCaseId,
+        submittedAt: ACTIVATED_AT,
+      });
+      await attest("SANCTIONS_MATCH", ["SANCTIONS_OFAC"], new Date("2026-09-01T10:00:00.000Z"), {
+        caseId: otherCaseId,
+        submissionId: otherSubmissionId,
+      });
+      // The payout's own case has a later plain NO_MATCH.
+      await attest("NO_MATCH", ["SANCTIONS_OFAC", "PEP"], new Date("2026-09-02T09:00:00.000Z"));
+      const reviewing = await step(service, await request(service, "f04-person"), "START_REVIEW");
+      await expect(step(service, reviewing, "APPROVE")).rejects.toMatchObject({
+        code: "SANCTIONS_MATCH_RECORDED",
+      });
+      await attest(
+        "NO_MATCH",
+        ["SANCTIONS_OFAC", "PEP"],
+        new Date("2026-09-03T09:00:00.000Z"),
+        FALSE_POSITIVE,
+      );
+      await expect(step(service, reviewing, "APPROVE")).resolves.toMatchObject({
+        status: "APPROVED",
+      });
+    });
+
+    it("F-04 (D-90): a match recorded with CONFIRMED_HIT can never be cleared", async () => {
+      const service = payoutsWith({ adapter: "manual" });
+      const processing = await processingPayout(service, "f04-confirmed");
+      await attest("PEP_MATCH", ["PEP"], new Date("2026-09-03T09:00:00.000Z"), {
+        reasonCodes: ["CONFIRMED_HIT"],
+      });
+      await attest(
+        "NO_MATCH",
+        ["SANCTIONS_OFAC", "PEP"],
+        new Date("2026-09-04T09:00:00.000Z"),
+        FALSE_POSITIVE,
+      );
+      await expect(markPaid(service, processing)).rejects.toMatchObject({
+        code: "SANCTIONS_MATCH_RECORDED",
       });
     });
 

@@ -4,14 +4,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runWithAdminAudit } from "../../../platform/audit/index.js";
 import { DrizzleKycService, type KycScreeningInput } from "./drizzle-kyc-service.js";
 import { seedKycEvidence } from "./kyc-evidence-fixture.js";
+import { ManualAttestationScreener } from "./sanctions-screener.js";
 
 const USER_ID = "52000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "52000000-0000-4000-8000-000000000002";
@@ -95,22 +98,86 @@ describe("KYC service compliance gates", () => {
     if (storageRoot !== undefined) await rm(storageRoot, { recursive: true, force: true });
   });
 
-  async function newCase(status = "REQUIRED", version = 0) {
+  async function newCase(status = "REQUIRED", version = 0, userId = USER_ID) {
     const caseId = randomUUID();
     await database.client.query(
       `INSERT INTO kyc_cases (id,user_id,trigger_type,status,created_at,version)
        VALUES ($1,$2,'COMPETITION',$3,$4,$5)`,
-      [caseId, USER_ID, status, NOW, version],
+      [caseId, userId, status, NOW, version],
     );
     return caseId;
   }
 
   /** A case under review whose single submission carries the given evidence (version 2). */
-  async function caseUnderReview(evidence: { countryCode?: string; dateOfBirth?: string } = {}) {
-    const caseId = await newCase("UNDER_REVIEW", 2);
+  async function caseUnderReview(
+    evidence: { countryCode?: string; dateOfBirth?: string } = {},
+    userId = USER_ID,
+  ) {
+    const caseId = await newCase("UNDER_REVIEW", 2, userId);
     const submissionId = await seedKycEvidence(database.client, { kycCaseId: caseId, ...evidence });
     return { caseId, submissionId };
   }
+
+  /**
+   * F-04 (D-90): a recorded match applies to the person, so a test that records one uses its own
+   * user and leaves the shared USER_ID clear for the other tests.
+   */
+  let nextDisplayNumber = 520_100;
+  async function freshUser(): Promise<string> {
+    const userId = randomUUID();
+    nextDisplayNumber += 1;
+    const email = `kyc-gates-${nextDisplayNumber}@example.test`;
+    await database.client.query(
+      `INSERT INTO users
+         (id,display_number,email_normalized,email_original,status,created_at,updated_at)
+       VALUES ($1,$2,$3,$3,'ACTIVE',$4,$4)`,
+      [userId, nextDisplayNumber, email, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO trader_profiles
+         (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+          privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at)
+       VALUES ($1,'Ada','Lovelace','CH',false,$2,$2,$2,$2,$2)`,
+      [userId, NOW],
+    );
+    return userId;
+  }
+
+  const audited = <Result>(requestId: string, caseId: string, run: () => Promise<Result>) =>
+    runWithAdminAudit(
+      {
+        handler: "AdminKycApiController.test",
+        surface: "ADMIN",
+        action: "KYC_TEST",
+        targetType: "KYC_CASE",
+        routeTargetId: caseId,
+        ip: "203.0.113.31",
+        userAgent: "kyc-gates-test",
+        requestId,
+        actor: { id: ADMIN_ID, role: "ADMIN" },
+        recorded: 0,
+      },
+      run,
+    );
+
+  async function auditAfter(requestId: string): Promise<Record<string, unknown>[]> {
+    const rows = await database.client.query<{ after: Record<string, unknown> }>(
+      "SELECT after FROM admin_audit_events WHERE request_id=$1",
+      [requestId],
+    );
+    return rows.rows.map((entry) => entry.after);
+  }
+
+  const match = (
+    outcome: "SANCTIONS_MATCH" | "PEP_MATCH" | "POSSIBLE_MATCH",
+    reasonCodes: string[] = [],
+  ) => ({ outcome, listsChecked: ["SANCTIONS_OFAC", "PEP"], reasonCodes }) as KycScreeningInput;
+  const falsePositiveCleared: KycScreeningInput = {
+    outcome: "NO_MATCH",
+    listsChecked: ["SANCTIONS_OFAC", "PEP"],
+    reasonCodes: ["FALSE_POSITIVE_CLEARED"],
+  };
+  const later = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);
 
   const decide = (
     caseId: string,
@@ -227,7 +294,7 @@ describe("KYC service compliance gates", () => {
     });
 
     it("records a match found while rejecting, without approving", async () => {
-      const { caseId } = await caseUnderReview();
+      const { caseId } = await caseUnderReview({}, await freshUser());
       await expect(
         decide(caseId, "REJECT", {
           outcome: "SANCTIONS_MATCH",
@@ -337,7 +404,7 @@ describe("KYC service compliance gates", () => {
     });
 
     it("lists the recorded screening attestations, newest first", async () => {
-      const { caseId } = await caseUnderReview();
+      const { caseId } = await caseUnderReview({}, await freshUser());
       await decide(caseId, "APPROVE", clear);
       await service.recordScreening({
         caseId,
@@ -385,6 +452,300 @@ describe("KYC service compliance gates", () => {
         [caseId],
       );
       expect(stored.rows).toEqual([{ kyc_submission_id: submissionId, kyc_review_id: null }]);
+    });
+  });
+
+  describe("F-04 (D-90): a recorded match stays until it is explicitly cleared", () => {
+    /** An approved case of a fresh user with a later recorded match; returns the match id. */
+    async function approvedCaseWithMatch(screening: KycScreeningInput) {
+      const userId = await freshUser();
+      const { caseId } = await caseUnderReview({}, userId);
+      await decide(caseId, "APPROVE", clear);
+      await service.recordScreening({
+        caseId,
+        adminId: ADMIN_ID,
+        screening,
+        recordedAt: later(60),
+      });
+      const stored = await database.client.query<{ id: string }>(
+        "SELECT id::text FROM kyc_screening_attestations WHERE kyc_case_id=$1 AND outcome<>'NO_MATCH'",
+        [caseId],
+      );
+      const matchId = stored.rows[0]?.id;
+      if (matchId === undefined) throw new Error("match attestation missing");
+      return { userId, caseId, matchId };
+    }
+
+    async function caseVersion(caseId: string): Promise<string> {
+      const result = await database.client.query<{ version: string }>(
+        "SELECT version::text FROM kyc_cases WHERE id=$1",
+        [caseId],
+      );
+      return result.rows[0]?.version ?? "";
+    }
+
+    it("refuses a plain no-match after a match: no new attestation and no audit row", async () => {
+      const { caseId } = await approvedCaseWithMatch(match("POSSIBLE_MATCH"));
+      await expect(
+        audited("f04-plain", caseId, () =>
+          service.recordScreening({
+            caseId,
+            adminId: ADMIN_ID,
+            screening: clear,
+            recordedAt: later(120),
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "SANCTIONS_CLEARANCE_REASON_REQUIRED" });
+      expect(await caseStatus(caseId)).toMatchObject({ status: "APPROVED", screens: 2 });
+      expect(await auditAfter("f04-plain")).toEqual([]);
+    });
+
+    it("clears with FALSE_POSITIVE_CLEARED and the audit names every cleared match and the codes", async () => {
+      const { caseId, matchId } = await approvedCaseWithMatch(match("SANCTIONS_MATCH"));
+      await service.recordScreening({
+        caseId,
+        adminId: ADMIN_ID,
+        screening: match("POSSIBLE_MATCH"),
+        recordedAt: later(90),
+      });
+      const second = await database.client.query<{ id: string }>(
+        "SELECT id::text FROM kyc_screening_attestations WHERE kyc_case_id=$1 AND outcome='POSSIBLE_MATCH'",
+        [caseId],
+      );
+      await expect(
+        audited("f04-clear", caseId, () =>
+          service.recordScreening({
+            caseId,
+            adminId: ADMIN_ID,
+            screening: falsePositiveCleared,
+            recordedAt: later(120),
+          }),
+        ),
+      ).resolves.toMatchObject({ caseId, outcome: "NO_MATCH" });
+      expect(await caseStatus(caseId)).toMatchObject({ screens: 4 });
+      expect(await auditAfter("f04-clear")).toEqual([
+        expect.objectContaining({
+          outcome: "NO_MATCH",
+          reasonCodes: ["FALSE_POSITIVE_CLEARED"],
+          clearedAttestationIds: [second.rows[0]?.id, matchId],
+        }),
+      ]);
+    });
+
+    it("never clears a match recorded with CONFIRMED_HIT", async () => {
+      const { caseId } = await approvedCaseWithMatch(match("PEP_MATCH", ["CONFIRMED_HIT"]));
+      await expect(
+        service.recordScreening({
+          caseId,
+          adminId: ADMIN_ID,
+          screening: falsePositiveCleared,
+          recordedAt: later(120),
+        }),
+      ).rejects.toMatchObject({ code: "SANCTIONS_MATCH_NOT_CLEARABLE" });
+      expect(await caseStatus(caseId)).toMatchObject({ screens: 2 });
+    });
+
+    it("blocks approval after a resubmission when the earlier review recorded a match (path B)", async () => {
+      const userId = await freshUser();
+      const { caseId } = await caseUnderReview({}, userId);
+      await service.decide({
+        caseId,
+        expectedVersion: "2",
+        adminId: ADMIN_ID,
+        action: "REQUEST_RESUBMISSION",
+        internalReason: "Possible list match, documents unclear",
+        customerSafeReason: "Please upload a clearer identity document.",
+        requiredCorrections: ["Upload a clearer government ID"],
+        decidedAt: NOW,
+        screening: match("POSSIBLE_MATCH", ["ESCALATED_FOR_REVIEW"]),
+      });
+      await service.submit(userId, caseId, submission(), later(30));
+      await service.startReview(caseId, await caseVersion(caseId), later(40));
+      const version = await caseVersion(caseId);
+      const approve = (screening: KycScreeningInput) =>
+        service.decide({
+          caseId,
+          expectedVersion: version,
+          adminId: ADMIN_ID,
+          action: "APPROVE",
+          internalReason: "Identity evidence reviewed",
+          customerSafeReason: null,
+          requiredCorrections: [],
+          decidedAt: later(60),
+          screening,
+        });
+      const earlier = await database.client.query<{ id: string }>(
+        "SELECT id::text FROM kyc_screening_attestations WHERE kyc_case_id=$1",
+        [caseId],
+      );
+      await expect(approve(clear)).rejects.toMatchObject({ code: "SANCTIONS_APPROVAL_BLOCKED" });
+      expect(await caseStatus(caseId)).toEqual({ status: "UNDER_REVIEW", reviews: 1, screens: 1 });
+      await expect(
+        audited("f04-approve", caseId, () => approve(falsePositiveCleared)),
+      ).resolves.toMatchObject({ status: "APPROVED" });
+      expect(await auditAfter("f04-approve")).toEqual([
+        expect.objectContaining({
+          status: "APPROVED",
+          screening: expect.objectContaining({
+            reasonCodes: ["FALSE_POSITIVE_CLEARED"],
+            clearedAttestationIds: [earlier.rows[0]?.id],
+          }) as unknown,
+        }),
+      ]);
+    });
+
+    it("blocks approval of another case of the same person until the match is cleared (per person)", async () => {
+      const userId = await freshUser();
+      const rejected = await caseUnderReview({}, userId);
+      await decide(rejected.caseId, "REJECT", match("SANCTIONS_MATCH"));
+      const other = await caseUnderReview({}, userId);
+      await expect(decide(other.caseId, "APPROVE", clear, later(60))).rejects.toMatchObject({
+        code: "SANCTIONS_APPROVAL_BLOCKED",
+      });
+      expect(await caseStatus(other.caseId)).toEqual({
+        status: "UNDER_REVIEW",
+        reviews: 0,
+        screens: 0,
+      });
+      await expect(
+        decide(other.caseId, "APPROVE", falsePositiveCleared, later(60)),
+      ).resolves.toMatchObject({ status: "APPROVED" });
+    });
+
+    it.each(["REJECT", "REQUEST_RESUBMISSION"] as const)(
+      "refuses %s carrying a plain no-match while a match is in force; with FALSE_POSITIVE_CLEARED it clears and audits it",
+      async (action) => {
+        const userId = await freshUser();
+        const flagged = await caseUnderReview({}, userId);
+        await decide(flagged.caseId, "REJECT", match("POSSIBLE_MATCH"));
+        const matchRow = await database.client.query<{ id: string }>(
+          "SELECT id::text FROM kyc_screening_attestations WHERE kyc_case_id=$1",
+          [flagged.caseId],
+        );
+        const other = await caseUnderReview({}, userId);
+        const review = (screening: KycScreeningInput) =>
+          service.decide({
+            caseId: other.caseId,
+            expectedVersion: "2",
+            adminId: ADMIN_ID,
+            action,
+            internalReason: "Identity evidence reviewed",
+            customerSafeReason: "We could not verify your identity.",
+            requiredCorrections: action === "REQUEST_RESUBMISSION" ? ["Upload a clearer ID"] : [],
+            decidedAt: later(60),
+            screening,
+          });
+        await expect(review(clear)).rejects.toMatchObject({
+          code: "SANCTIONS_CLEARANCE_REASON_REQUIRED",
+        });
+        expect(await caseStatus(other.caseId)).toEqual({
+          status: "UNDER_REVIEW",
+          reviews: 0,
+          screens: 0,
+        });
+        await expect(
+          audited(`f04-${action}`, other.caseId, () => review(falsePositiveCleared)),
+        ).resolves.toMatchObject({ caseId: other.caseId });
+        expect(await auditAfter(`f04-${action}`)).toEqual([
+          expect.objectContaining({
+            action,
+            screening: expect.objectContaining({
+              clearedAttestationIds: [matchRow.rows[0]?.id],
+            }) as unknown,
+          }),
+        ]);
+      },
+    );
+
+    it("keeps a match in force when its time was taken before a clearance that committed first", async () => {
+      const { userId, caseId } = await approvedCaseWithMatch(match("POSSIBLE_MATCH"));
+      await service.recordScreening({
+        caseId,
+        adminId: ADMIN_ID,
+        screening: falsePositiveCleared,
+        recordedAt: later(120),
+      });
+      // A second admin's request took its time (later(100)) before the clearance committed.
+      const recorded = await service.recordScreening({
+        caseId,
+        adminId: ADMIN_ID,
+        screening: match("PEP_MATCH"),
+        recordedAt: later(100),
+      });
+      const stored = await database.client.query<{ outcome: string; iso: string }>(
+        `SELECT outcome,
+                to_char(attested_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS iso
+           FROM kyc_screening_attestations WHERE kyc_case_id=$1 ORDER BY attested_at DESC,id DESC`,
+        [caseId],
+      );
+      expect(stored.rows[0]).toEqual({ outcome: "PEP_MATCH", iso: "2026-09-21T08:02:00.000001Z" });
+      expect(recorded.recordedAt).toBe("2026-09-21T08:02:00.000001Z");
+      await expect(
+        new ManualAttestationScreener().assertScreened(database.client, {
+          kycCaseId: caseId,
+          userId,
+        }),
+      ).rejects.toMatchObject({ code: "SANCTIONS_MATCH_RECORDED" });
+      await expect(
+        service.recordScreening({
+          caseId,
+          adminId: ADMIN_ID,
+          screening: clear,
+          recordedAt: later(130),
+        }),
+      ).rejects.toMatchObject({ code: "SANCTIONS_CLEARANCE_REASON_REQUIRED" });
+    });
+
+    it("waits for the person's screening lock and records after a clearance committed meanwhile", async () => {
+      const { userId, caseId } = await approvedCaseWithMatch(match("POSSIBLE_MATCH"));
+      // The clearance lands on another case of the same person, so the case row lock alone does
+      // not order the two writes: only the person's screening lock does.
+      const otherCaseId = await newCase("APPROVED", 3, userId);
+      const otherSubmissionId = await seedKycEvidence(database.client, { kycCaseId: otherCaseId });
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const lockHeld = new Promise<void>((resolve) => (locked = resolve));
+      const holder = withTransaction(database.client.pool, async (transaction) => {
+        await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+          `kyc-screening:${userId}`,
+        ]);
+        await transaction.query(
+          `INSERT INTO kyc_screening_attestations
+             (id,kyc_case_id,kyc_submission_id,admin_id,outcome,lists_checked,reason_codes,attested_at)
+           VALUES (gen_random_uuid(),$1,$2,$3,'NO_MATCH','{SANCTIONS_OFAC,PEP}',
+                   '{FALSE_POSITIVE_CLEARED}',$4)`,
+          [otherCaseId, otherSubmissionId, ADMIN_ID, later(200)],
+        );
+        locked();
+        await released;
+      });
+      await lockHeld;
+      let settled = false;
+      const pending = service
+        .recordScreening({
+          caseId,
+          adminId: ADMIN_ID,
+          screening: match("SANCTIONS_MATCH"),
+          recordedAt: later(150),
+        })
+        .finally(() => {
+          settled = true;
+        });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(settled).toBe(false);
+      } finally {
+        release();
+        await holder;
+      }
+      await expect(pending).resolves.toMatchObject({ recordedAt: "2026-09-21T08:03:20.000001Z" });
+      await expect(
+        new ManualAttestationScreener().assertScreened(database.client, {
+          kycCaseId: caseId,
+          userId,
+        }),
+      ).rejects.toMatchObject({ code: "SANCTIONS_MATCH_RECORDED" });
     });
   });
 });

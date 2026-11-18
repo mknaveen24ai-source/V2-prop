@@ -75,6 +75,22 @@ export function approvalNeedsScreening(): ComplianceGateError {
   );
 }
 
+/** F-04 (D-90): a later no-match clears a recorded match only with FALSE_POSITIVE_CLEARED. */
+export function screeningClearanceReasonRequired(): ComplianceGateError {
+  return gateError(
+    "SANCTIONS_CLEARANCE_REASON_REQUIRED",
+    "A sanctions or PEP match is recorded for this person. A no-match result clears it only with the reason code FALSE_POSITIVE_CLEARED, recorded after the match.",
+  );
+}
+
+/** F-04 (D-90): a match recorded as a confirmed hit can never be cleared in the system. */
+export function screeningMatchNotClearable(): ComplianceGateError {
+  return gateError(
+    "SANCTIONS_MATCH_NOT_CLEARABLE",
+    "A sanctions or PEP match recorded as a confirmed hit cannot be cleared. Payouts and KYC approval stay blocked for this person.",
+  );
+}
+
 export function screeningRecordNotAllowed(): ComplianceGateError {
   return gateError(
     "KYC_SCREENING_NOT_ALLOWED",

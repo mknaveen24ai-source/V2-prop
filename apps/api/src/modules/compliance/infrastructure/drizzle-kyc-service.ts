@@ -22,18 +22,27 @@ import {
   isRestrictedCountry,
   kycDateOfBirthInvalid,
   requiresRegionReview,
+  screeningClearanceReasonRequired,
   screeningCoverageIncomplete,
+  screeningMatchNotClearable,
   screeningRecordNotAllowed,
   underMinimumAge,
   validateKycReviewEvidence,
   type KycDocumentKind,
 } from "../domain/index.js";
+import {
+  evaluateScreeningCandidate,
+  isoFromMicros,
+  microsFromDate,
+  type ScreeningEvaluation,
+} from "../domain/screening-state.js";
 import type { KycScreeningList, KycScreeningOutcome } from "@propfirm/database";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import {
   KYC_DOCUMENT_MAX_BYTES as MAX_DOCUMENT_BYTES,
   KYC_DOCUMENT_MAX_BASE64_CHARACTERS as MAX_DOCUMENT_BASE64_CHARACTERS,
 } from "../domain/kyc-upload-limits.js";
+import { screeningFact } from "./sanctions-screener.js";
 import {
   KYC_DOCUMENT_FILE_COLUMNS,
   KycDocumentStore,
@@ -133,6 +142,13 @@ function assertScreeningCoverage(screening: KycScreeningInput): void {
   if (screening.outcome !== "NO_MATCH") return;
   const sanctions = screening.listsChecked.some((list) => list.startsWith("SANCTIONS_"));
   if (!sanctions || !screening.listsChecked.includes("PEP")) throw screeningCoverageIncomplete();
+}
+
+/** F-04 (D-90): a no-match may be recorded while a match is in force only when it clears it. */
+function assertClearanceAllowed(screening: ScreeningEvaluation): void {
+  if (screening.before.state !== "MATCH") return;
+  if (!screening.before.clearable) throw screeningMatchNotClearable();
+  if (screening.after.state !== "CLEAR") throw screeningClearanceReasonRequired();
 }
 
 /** Throws the stable code for a date of birth that is invalid, in the future or under 18. */
@@ -709,8 +725,8 @@ export class DrizzleKycService {
           : "RESUBMISSION_REQUIRED";
     const decision = await withTransaction(this.database.pool, async (transaction) => {
       const selected = await transaction.query<
-        { id: string; status: string; version: string | bigint } & QueryResultRow
-      >("SELECT id,status,version FROM kyc_cases WHERE id=$1 FOR UPDATE", [input.caseId]);
+        { id: string; user_id: string; status: string; version: string | bigint } & QueryResultRow
+      >("SELECT id,user_id,status,version FROM kyc_cases WHERE id=$1 FOR UPDATE", [input.caseId]);
       const kycCase = selected.rows[0];
       if (
         kycCase === undefined ||
@@ -731,6 +747,17 @@ export class DrizzleKycService {
       if (submissionRow === undefined || submissionId === undefined) {
         throw new Error("KYC_SUBMISSION_NOT_FOUND");
       }
+      // F-04 (D-90): any screening is recorded under the person's screening lock, against all of
+      // the person's attestations.
+      const screening =
+        input.screening === undefined
+          ? undefined
+          : await this.#lockAndEvaluateScreening(
+              transaction,
+              kycCase.user_id,
+              input.screening,
+              input.decidedAt,
+            );
       if (input.action === "APPROVE") {
         // F-03: approval re-checks the country and the age from the decrypted date of birth, and
         // needs the founder's recorded "screened against sanctions and PEP lists: no match".
@@ -747,8 +774,20 @@ export class DrizzleKycService {
           this.#cipher.decrypt(submissionRow.date_of_birth_encrypted),
           input.decidedAt,
         );
-        if (input.screening === undefined) throw approvalNeedsScreening();
+        if (input.screening === undefined || screening === undefined) {
+          throw approvalNeedsScreening();
+        }
         if (input.screening.outcome !== "NO_MATCH") throw approvalBlockedByScreening();
+        // F-04 (D-90): a match recorded earlier on any case of this person (also before a
+        // resubmission) blocks approval until this no-match clears it as a false positive.
+        if (screening.before.state === "MATCH" && !screening.before.clearable) {
+          throw screeningMatchNotClearable();
+        }
+        if (screening.after.state !== "CLEAR") throw approvalBlockedByScreening();
+      } else if (input.screening?.outcome === "NO_MATCH" && screening !== undefined) {
+        // A reject or resubmission request carrying a no-match clears a match in force too, so the
+        // same rule applies to it.
+        assertClearanceAllowed(screening);
       }
       const reviewId = randomUUID();
       await transaction.query(
@@ -768,14 +807,14 @@ export class DrizzleKycService {
           input.decidedAt,
         ],
       );
-      if (input.screening !== undefined) {
+      if (input.screening !== undefined && screening !== undefined) {
         await this.#insertAttestation(transaction, {
           caseId: input.caseId,
           submissionId,
           reviewId,
           adminId: input.adminId,
           screening: input.screening,
-          attestedAt: input.decidedAt,
+          attestedAtMicros: screening.attestedAtMicros,
         });
       }
       const updated = await transaction.query(
@@ -805,9 +844,15 @@ export class DrizzleKycService {
           reason: evidence.reasons.internalReason,
           requiredCorrections: evidence.requiredCorrections,
           screening:
-            input.screening === undefined
+            input.screening === undefined || screening === undefined
               ? null
-              : { outcome: input.screening.outcome, listsChecked: input.screening.listsChecked },
+              : {
+                  outcome: input.screening.outcome,
+                  listsChecked: input.screening.listsChecked,
+                  reasonCodes: input.screening.reasonCodes,
+                  clearedAttestationIds: screening.clearedAttestationIds,
+                  attestedAt: isoFromMicros(screening.attestedAtMicros),
+                },
         },
       });
       return Object.freeze({
@@ -836,6 +881,43 @@ export class DrizzleKycService {
     }
   }
 
+  /**
+   * F-04 (D-90): takes the person's screening lock, then evaluates the attestation about to be
+   * recorded against every attestation of the person's KYC cases. Called after the caller's
+   * `FOR UPDATE` on the case; nothing else takes this lock, so the order cannot deadlock. The stored
+   * time is never earlier than the person's newest row (see `evaluateScreeningCandidate`).
+   */
+  async #lockAndEvaluateScreening(
+    transaction: Pick<DatabaseClient, "query">,
+    userId: string,
+    screening: KycScreeningInput,
+    givenAt: Date,
+  ): Promise<ScreeningEvaluation> {
+    await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      `kyc-screening:${userId}`,
+    ]);
+    const rows = await transaction.query<
+      {
+        id: string;
+        outcome: string;
+        reason_codes: string[];
+        attested_at_micros: string;
+      } & QueryResultRow
+    >(
+      `SELECT attestation.id::text,attestation.outcome,attestation.reason_codes,
+              (extract(epoch FROM attestation.attested_at)*1000000)::bigint::text AS attested_at_micros
+         FROM kyc_screening_attestations attestation
+         JOIN kyc_cases kyc ON kyc.id=attestation.kyc_case_id
+        WHERE kyc.user_id=$1`,
+      [userId],
+    );
+    return evaluateScreeningCandidate(rows.rows.map(screeningFact), {
+      outcome: screening.outcome,
+      reasonCodes: screening.reasonCodes,
+      givenAtMicros: microsFromDate(givenAt),
+    });
+  }
+
   async #insertAttestation(
     transaction: Pick<DatabaseClient, "query">,
     input: {
@@ -844,14 +926,16 @@ export class DrizzleKycService {
       readonly reviewId: string | null;
       readonly adminId: string;
       readonly screening: KycScreeningInput;
-      readonly attestedAt: Date;
+      /** Exact microseconds since the epoch, stored without rounding. */
+      readonly attestedAtMicros: bigint;
     },
   ): Promise<void> {
     await transaction.query(
       `INSERT INTO kyc_screening_attestations
          (id,kyc_case_id,kyc_submission_id,kyc_review_id,admin_id,outcome,lists_checked,
           reason_codes,attested_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],$9)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],
+               'epoch'::timestamptz + $9::bigint * interval '1 microsecond')`,
       [
         randomUUID(),
         input.caseId,
@@ -861,7 +945,7 @@ export class DrizzleKycService {
         input.screening.outcome,
         [...input.screening.listsChecked],
         [...input.screening.reasonCodes],
-        input.attestedAt,
+        input.attestedAtMicros.toString(),
       ],
     );
   }
@@ -878,10 +962,9 @@ export class DrizzleKycService {
   }) {
     assertScreeningCoverage(input.screening);
     return withTransaction(this.database.pool, async (transaction) => {
-      const selected = await transaction.query<{ status: string } & QueryResultRow>(
-        "SELECT status FROM kyc_cases WHERE id=$1 FOR UPDATE",
-        [input.caseId],
-      );
+      const selected = await transaction.query<
+        { status: string; user_id: string } & QueryResultRow
+      >("SELECT status,user_id FROM kyc_cases WHERE id=$1 FOR UPDATE", [input.caseId]);
       const kycCase = selected.rows[0];
       if (kycCase === undefined) throw new Error("KYC_CASE_NOT_FOUND");
       if (kycCase.status !== "APPROVED") throw screeningRecordNotAllowed();
@@ -891,25 +974,39 @@ export class DrizzleKycService {
       );
       const submissionId = submission.rows[0]?.id;
       if (submissionId === undefined) throw new Error("KYC_SUBMISSION_NOT_FOUND");
+      // F-04 (D-90): every result is recorded under the person's screening lock. A no-match while
+      // a match of this person is in force must clear it explicitly (FALSE_POSITIVE_CLEARED); a
+      // confirmed hit never clears.
+      const screening = await this.#lockAndEvaluateScreening(
+        transaction,
+        kycCase.user_id,
+        input.screening,
+        input.recordedAt,
+      );
+      if (input.screening.outcome === "NO_MATCH") assertClearanceAllowed(screening);
       await this.#insertAttestation(transaction, {
         caseId: input.caseId,
         submissionId,
         reviewId: null,
         adminId: input.adminId,
         screening: input.screening,
-        attestedAt: input.recordedAt,
+        attestedAtMicros: screening.attestedAtMicros,
       });
+      const recordedAt = isoFromMicros(screening.attestedAtMicros);
       await recordAdminAuditEvent(transaction, {
         after: {
           outcome: input.screening.outcome,
           listsChecked: input.screening.listsChecked,
+          reasonCodes: input.screening.reasonCodes,
+          clearedAttestationIds: screening.clearedAttestationIds,
+          attestedAt: recordedAt,
           submissionId,
         },
       });
       return Object.freeze({
         caseId: input.caseId,
         outcome: input.screening.outcome,
-        recordedAt: input.recordedAt.toISOString(),
+        recordedAt,
       });
     });
   }

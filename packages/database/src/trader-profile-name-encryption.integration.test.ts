@@ -153,14 +153,18 @@ describe("DB-02 migration 0069 on a fresh database", () => {
     ).rows[0];
   }
 
-  it("is the journaled final migration and adds four nullable text columns", async () => {
+  it("is journaled at index 69, applied, and adds four nullable text columns", async () => {
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 69, tag: MIGRATION_TAG });
-    expect(journal.entries.at(-1)!.when - journal.entries.at(-2)!.when).toBe(86_400_000);
+    expect(journal.entries[69]).toMatchObject({ idx: 69, tag: MIGRATION_TAG });
+    expect(journal.entries[69]!.when - journal.entries[68]!.when).toBe(86_400_000);
     const applied = await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
     expect(applied.rows[0]?.["n"]).toBe(journal.entries.length);
+    const appliedAt69 = await q(
+      "SELECT created_at::text AS created_at FROM drizzle.__drizzle_migrations ORDER BY id OFFSET 69 LIMIT 1",
+    );
+    expect(appliedAt69.rows[0]?.["created_at"]).toBe(String(journal.entries[69]!.when));
 
     const columns = await q(
       `SELECT column_name,data_type,is_nullable FROM information_schema.columns
@@ -494,7 +498,7 @@ describe("DB-02 migration 0069 on a populated database stopped at 0068", () => {
     );
     expect(added.rows[0]?.["n"]).toBe(4);
     const applied = await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
-    expect(applied.rows[0]?.["n"]).toBe(70);
+    expect(applied.rows[0]?.["n"]).toBe(71);
     const eraseAfter = await q(
       "SELECT md5(prosrc) AS digest FROM pg_proc WHERE oid='public.erase_data_subject(uuid,uuid,uuid)'::regprocedure",
     );

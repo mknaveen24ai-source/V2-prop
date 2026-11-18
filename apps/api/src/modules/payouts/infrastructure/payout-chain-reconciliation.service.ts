@@ -51,6 +51,8 @@ interface TransferRow extends QueryResultRow {
   readonly grace_anchor: Date;
   readonly reconciliation_status: string;
   readonly reconciliation_attempts: number;
+  /** The row version (bigint, compared as text) when the verdict's inputs were read. */
+  readonly version: string;
   readonly user_id: string;
   readonly asset: string;
   readonly network: string;
@@ -187,6 +189,7 @@ export class PayoutChainReconciliationService {
                  FROM payout_reconciliation_resolutions resolution
                 WHERE resolution.transfer_id = transfer.id), transfer.created_at)) AS grace_anchor,
               transfer.reconciliation_status,transfer.reconciliation_attempts,
+              transfer.version::text AS version,
               payout.user_id,payout.asset,payout.network,payout.wallet_address_encrypted,
               payout.funded_account_id,
               COALESCE(payout.approved_at,payout.processing_at,payout.requested_at) AS approved_at
@@ -298,9 +301,15 @@ export class PayoutChainReconciliationService {
   ): Promise<"MATCHED" | "MISMATCH" | "PENDING" | "SOURCE_UNAVAILABLE" | "SKIPPED"> {
     return withTransaction(this.database.pool, async (transaction) => {
       const locked = await transaction.query<
-        { reconciliation_status: string; reconciliation_attempts: number } & QueryResultRow
+        {
+          reconciliation_status: string;
+          reconciliation_attempts: number;
+          version: string;
+          provider_reference: string | null;
+        } & QueryResultRow
       >(
-        `SELECT reconciliation_status,reconciliation_attempts
+        `SELECT reconciliation_status,reconciliation_attempts,version::text AS version,
+                provider_reference
            FROM payout_provider_transfers WHERE id=$1 FOR UPDATE`,
         [transfer.id],
       );
@@ -310,6 +319,14 @@ export class PayoutChainReconciliationService {
         row === undefined ||
         (row.reconciliation_status !== "PENDING" &&
           row.reconciliation_status !== "SOURCE_UNAVAILABLE")
+      )
+        return "SKIPPED";
+      // P-07: an admin resolution (a corrected reference, or a REQUEUE that restarts the grace
+      // period) or another worker changed the row after this verdict's inputs were read. The
+      // verdict is stale: write nothing and raise no flag; the next run decides on the new state.
+      if (
+        row.version !== transfer.version ||
+        row.provider_reference !== transfer.provider_reference
       )
         return "SKIPPED";
       const attempts = row.reconciliation_attempts + 1;

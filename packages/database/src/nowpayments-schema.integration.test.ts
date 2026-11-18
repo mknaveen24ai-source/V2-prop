@@ -220,14 +220,14 @@ describe("NOWPayments schema on a clean chain (NP-A11)", () => {
     }
   });
 
-  it("applies exactly 70 migrations (0069 last, 0067 at index 67) and 180 application tables including the inbox", async () => {
+  it("applies exactly 71 migrations (0070 last, 0067 at index 67) and 180 application tables including the inbox", async () => {
     const history = await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
-    expect(history.rows[0]?.["n"]).toBe(70);
+    expect(history.rows[0]?.["n"]).toBe(71);
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
     ) as { entries: { tag: string }[] };
     expect(journal.entries[67]?.tag).toBe(MIGRATION_TAG);
-    expect(journal.entries.at(-1)?.tag).toBe("0069_trader_profile_name_encryption");
+    expect(journal.entries.at(-1)?.tag).toBe("0070_payout_resolution_single_use");
     const tables = await q(
       `SELECT count(*)::int AS n FROM information_schema.tables
         WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> '__drizzle_migrations'`,
@@ -867,7 +867,7 @@ describe("NOWPAYMENTS populated upgrade from 0066 (NP-A11)", () => {
     await applyMigrations({ database: db.client.db, migrationsFolder });
     expect(
       (await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]?.["n"],
-    ).toBe(70);
+    ).toBe(71);
     expect(await snapshot()).toEqual(beforeSnapshot);
     expect(
       (

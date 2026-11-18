@@ -538,7 +538,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
       must((await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0])["n"],
     );
     expect(applied).toBe(journal.entries.length);
-    expect(applied).toBe(70);
+    expect(applied).toBe(71);
     const tables = Number(
       must(
         (

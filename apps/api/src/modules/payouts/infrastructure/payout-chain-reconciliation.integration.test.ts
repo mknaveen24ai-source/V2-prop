@@ -2,7 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
-import { readOperationalSnapshot, withTransaction } from "@propfirm/database";
+import {
+  readOperationalSnapshot,
+  withTransaction,
+  type DatabaseTransaction,
+} from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -83,7 +87,8 @@ describe("P-02 payout chain reconciliation", () => {
   let tradingAccountId: string;
   let lifecycleId: string;
   let clock = PAID_AT;
-  const lookups = new Map<string, () => ChainLookup>();
+  /** A lookup may return a promise, so a test can run an admin resolution during the chain call. */
+  const lookups = new Map<string, () => ChainLookup | Promise<ChainLookup>>();
   const lookupCalls: string[] = [];
 
   /** Adapters answering from the `lookups` table; nothing here opens a socket. */
@@ -1505,6 +1510,267 @@ describe("P-02 payout chain reconciliation", () => {
           }),
         ),
       ).rejects.toThrow("PAYOUT_RECONCILIATION_NOT_FOUND");
+    });
+
+    it("does not persist a verdict for the old reference after CORRECT_REFERENCE during the chain call (P-07)", async () => {
+      const { paid, reference } = await payTrc20();
+      const corrected = txRef("corrected-during-lookup");
+      let phase: "unavailable" | "race" | "after" = "unavailable";
+      lookups.set(reference, async () => {
+        if (phase === "unavailable") throw new ChainSourceError("HTTP_STATUS", "503");
+        if (phase === "race") {
+          phase = "after";
+          // The admin corrects the reference while the chain is still being asked about the old one.
+          await asResolver(paid.id, () =>
+            reconciliation.resolve({
+              payoutId: paid.id,
+              adminId: RESOLVER_ID,
+              action: "CORRECT_REFERENCE",
+              providerReference: corrected,
+              reason: REASON,
+              at: clock,
+            }),
+          );
+        }
+        return exactTrc20();
+      });
+      clock = new Date(PAID_AT.getTime() + minutes(5));
+      expect(await reconciliation.runBatch()).toMatchObject({ sourceUnavailable: 1 });
+
+      phase = "race";
+      clock = new Date(clock.getTime() + minutes(2));
+      expect(await reconciliation.runBatch()).toMatchObject({
+        claimed: 1,
+        skipped: 1,
+        matched: 0,
+        failed: 0,
+      });
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "PENDING",
+        provider_reference: corrected,
+        reconciliation_attempts: 0,
+        reconciliation_evidence: {},
+        reconciled_at: null,
+      });
+      expect(await openFlags(paid.id)).toEqual([]);
+
+      // The next run asks the chain about the corrected reference.
+      lookups.set(corrected, () => exactTrc20());
+      expect(await reconciliation.runBatch()).toMatchObject({ matched: 1 });
+      expect(lookupCalls.at(-1)).toBe(corrected);
+      expect((await transferRow(paid.id))["reconciliation_status"]).toBe("MATCHED");
+    });
+
+    it("does not persist a verdict computed before a REQUEUE restarted the grace period (P-07)", async () => {
+      const { paid, reference } = await payTrc20();
+      let phase: "unavailable" | "race" | "after" = "unavailable";
+      lookups.set(reference, async () => {
+        if (phase === "unavailable") throw new ChainSourceError("HTTP_STATUS", "503");
+        if (phase === "race") {
+          phase = "after";
+          await asResolver(paid.id, () =>
+            reconciliation.resolve({
+              payoutId: paid.id,
+              adminId: RESOLVER_ID,
+              action: "REQUEUE",
+              reason: REASON,
+              at: clock,
+            }),
+          );
+        }
+        return { found: false };
+      });
+      clock = new Date(PAID_AT.getTime() + minutes(5));
+      expect(await reconciliation.runBatch()).toMatchObject({ sourceUnavailable: 1 });
+
+      // Past the original grace period: the stale run would call it TX_NOT_FOUND.
+      phase = "race";
+      clock = new Date(PAID_AT.getTime() + (GRACE_SECONDS + 600) * 1000);
+      expect(await reconciliation.runBatch()).toMatchObject({
+        claimed: 1,
+        skipped: 1,
+        mismatched: 0,
+        failed: 0,
+      });
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "PENDING",
+        provider_reference: reference,
+        reconciliation_attempts: 0,
+        reconciled_at: null,
+      });
+      expect(await openFlags(paid.id)).toEqual([]);
+
+      // Still inside the grace period the REQUEUE restarted.
+      clock = new Date(clock.getTime() + minutes(2));
+      expect(await reconciliation.runBatch()).toMatchObject({ pending: 1 });
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "PENDING",
+        reconciliation_attempts: 1,
+      });
+      expect(await openFlags(paid.id)).toEqual([]);
+    });
+
+    const REOPEN_SQL = `UPDATE payout_provider_transfers SET reconciliation_status='PENDING',
+                               reconciliation_evidence='{}'::jsonb,reconciliation_attempts=0,
+                               reconciliation_next_attempt_at=now(),reconciled_at=NULL
+                         WHERE payout_id=$1`;
+
+    /** Inserts a resolution row with the values `resolve` writes, then names it in the setting. */
+    async function insertResolution(
+      transaction: DatabaseTransaction,
+      payoutId: string,
+      resolution: { action: "REQUEUE" } | { action: "CORRECT_REFERENCE"; reference: string },
+    ): Promise<string> {
+      const id = randomUUID();
+      await transaction.query(
+        `INSERT INTO payout_reconciliation_resolutions
+           (id,transfer_id,payout_id,admin_id,action,previous_status,previous_evidence,
+            previous_provider_reference,new_provider_reference,reason,created_at)
+         SELECT $1,transfer.id,transfer.payout_id,$2,$3,transfer.reconciliation_status,
+                transfer.reconciliation_evidence,transfer.provider_reference,$4,$5,$6
+           FROM payout_provider_transfers transfer WHERE transfer.payout_id=$7`,
+        [
+          id,
+          RESOLVER_ID,
+          resolution.action,
+          resolution.action === "CORRECT_REFERENCE" ? resolution.reference : null,
+          REASON,
+          clock,
+          payoutId,
+        ],
+      );
+      await transaction.query(
+        "SELECT set_config('prop_venturas.payout_reconciliation_resolution_id',$1,true)",
+        [id],
+      );
+      return id;
+    }
+
+    it("refuses a replayed resolution id from an earlier transaction, even on the same transfer (P-10)", async () => {
+      const { paid, reference } = await mismatched();
+      const { resolutionId } = await asResolver(paid.id, () =>
+        reconciliation.resolve({
+          payoutId: paid.id,
+          adminId: RESOLVER_ID,
+          action: "REQUEUE",
+          reason: REASON,
+          at: new Date(clock.getTime() + minutes(1)),
+        }),
+      );
+      clock = new Date(clock.getTime() + minutes(5));
+      expect(await reconciliation.runBatch()).toMatchObject({ mismatched: 1 });
+
+      const replays: [string, readonly unknown[], string][] = [
+        [REOPEN_SQL, [paid.id], "PAYOUT_RECONCILIATION_FINAL"],
+        [
+          `UPDATE payout_provider_transfers SET reconciliation_status='PENDING',
+                  reconciliation_evidence='{}'::jsonb,reconciliation_attempts=0,
+                  reconciliation_next_attempt_at=now(),reconciled_at=NULL,provider_reference=$2
+            WHERE payout_id=$1`,
+          [paid.id, txRef("replay")],
+          "PAYOUT_TRANSFER_IMMUTABLE",
+        ],
+      ];
+      for (const [sql, values, message] of replays) {
+        await expect(
+          withTransaction(database.client.pool, async (transaction) => {
+            await transaction.query(
+              "SELECT set_config('prop_venturas.payout_reconciliation_resolution_id',$1,true)",
+              [resolutionId],
+            );
+            await transaction.query(sql, values);
+          }),
+        ).rejects.toThrow(message);
+      }
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "RECONCILIATION_MISMATCH",
+        provider_reference: reference,
+      });
+    });
+
+    it("uses a resolution once: a second update in the same transaction cannot reuse it (P-10)", async () => {
+      const { paid, reference } = await mismatched();
+      const corrected = txRef("single-use-corrected");
+      await expect(
+        withTransaction(database.client.pool, async (transaction) => {
+          await insertResolution(transaction, paid.id, {
+            action: "CORRECT_REFERENCE",
+            reference: corrected,
+          });
+          await transaction.query(
+            `UPDATE payout_provider_transfers SET reconciliation_status='PENDING',
+                    reconciliation_evidence='{}'::jsonb,reconciliation_attempts=0,
+                    reconciliation_next_attempt_at=now(),reconciled_at=NULL,provider_reference=$2
+              WHERE payout_id=$1`,
+            [paid.id, corrected],
+          );
+          // The resolution is spent: the transfer no longer has the state it was recorded for.
+          await transaction.query(
+            "UPDATE payout_provider_transfers SET provider_reference=$2 WHERE payout_id=$1",
+            [paid.id, txRef("single-use-second")],
+          );
+        }),
+      ).rejects.toThrow("PAYOUT_TRANSFER_IMMUTABLE");
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "RECONCILIATION_MISMATCH",
+        provider_reference: reference,
+      });
+    });
+
+    it("refuses a REQUEUE resolution used to change the reference (P-10)", async () => {
+      const { paid, reference } = await mismatched();
+      await expect(
+        withTransaction(database.client.pool, async (transaction) => {
+          await insertResolution(transaction, paid.id, { action: "REQUEUE" });
+          await transaction.query(
+            `UPDATE payout_provider_transfers SET reconciliation_status='PENDING',
+                    reconciliation_evidence='{}'::jsonb,reconciliation_attempts=0,
+                    reconciliation_next_attempt_at=now(),reconciled_at=NULL,provider_reference=$2
+              WHERE payout_id=$1`,
+            [paid.id, txRef("requeue-swap")],
+          );
+        }),
+      ).rejects.toThrow("PAYOUT_TRANSFER_IMMUTABLE");
+      expect(await transferRow(paid.id)).toMatchObject({
+        reconciliation_status: "RECONCILIATION_MISMATCH",
+        provider_reference: reference,
+      });
+    });
+
+    it("stamps inserted_xact_id itself, whatever the caller supplies (P-10)", async () => {
+      const { paid } = await mismatched();
+      const stamped = await withTransaction(database.client.pool, async (transaction) => {
+        const id = randomUUID();
+        await transaction.query(
+          `INSERT INTO payout_reconciliation_resolutions
+             (id,transfer_id,payout_id,admin_id,action,previous_status,previous_evidence,
+              previous_provider_reference,new_provider_reference,reason,created_at,inserted_xact_id)
+           SELECT $1,transfer.id,transfer.payout_id,$2,'REQUEUE',transfer.reconciliation_status,
+                  transfer.reconciliation_evidence,transfer.provider_reference,NULL,$3,$4,'1'::xid8
+             FROM payout_provider_transfers transfer WHERE transfer.payout_id=$5`,
+          [id, RESOLVER_ID, REASON, clock, paid.id],
+        );
+        return (
+          await transaction.query<{ same: boolean; stamped: string | null }>(
+            `SELECT inserted_xact_id = pg_current_xact_id() AS same,inserted_xact_id::text AS stamped
+               FROM payout_reconciliation_resolutions WHERE id=$1`,
+            [id],
+          )
+        ).rows[0];
+      });
+      expect(stamped?.stamped).not.toBe("1");
+      expect(stamped?.same).toBe(true);
+      // A REQUEUE used in its own transaction through the service still reopens the transfer.
+      await asResolver(paid.id, () =>
+        reconciliation.resolve({
+          payoutId: paid.id,
+          adminId: RESOLVER_ID,
+          action: "REQUEUE",
+          reason: REASON,
+          at: new Date(clock.getTime() + minutes(1)),
+        }),
+      );
+      expect((await transferRow(paid.id))["reconciliation_status"]).toBe("PENDING");
     });
 
     it("lists every transfer's reconciliation state for the Admin read model without the destination", async () => {

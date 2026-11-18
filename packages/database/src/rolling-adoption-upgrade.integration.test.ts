@@ -213,7 +213,7 @@ describe("rolling adoption populated upgrade 0058 to latest (P1, P12)", () => {
       Number(
         (await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]?.["n"],
       ),
-    ).toBe(70);
+    ).toBe(71);
     for (const relation of [
       "account_day_boundary_releases",
       "account_lifecycles",

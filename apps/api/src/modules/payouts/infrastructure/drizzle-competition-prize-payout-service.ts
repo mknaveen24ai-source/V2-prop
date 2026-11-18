@@ -16,6 +16,8 @@ import {
 } from "../../compliance/infrastructure/payout-compliance-check.js";
 import {
   canonicalPayoutDestination,
+  configuredPayoutFirmWallets,
+  type PayoutFirmWallets,
   payoutRailOrRefuse,
   transferRequestFingerprint,
   assertTxReferenceUnused,
@@ -252,6 +254,8 @@ export class DrizzleCompetitionPrizePayoutService {
     private readonly requestCompliance: PayoutRequestComplianceCheck = createPayoutComplianceCheck(
       loadApiConfig(),
     ),
+    /** P-09F: the firm's own payout wallets, refused as a destination (read on first request). */
+    private readonly firmWallets: () => PayoutFirmWallets = configuredPayoutFirmWallets(),
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
@@ -267,7 +271,10 @@ export class DrizzleCompetitionPrizePayoutService {
     readonly clientIp?: string | undefined;
   }) {
     if (!input.passwordReentryVerified) throw new Error("PAYOUT_PASSWORD_REENTRY_REQUIRED");
-    const destination = canonicalPayoutDestination(confirmPayoutDestination(input.destination));
+    const destination = canonicalPayoutDestination(
+      confirmPayoutDestination(input.destination),
+      this.firmWallets,
+    );
     const requestFingerprint = fingerprint({ awardId: input.awardId, destination });
     return withTransaction(this.database.pool, async (transaction) => {
       await settleAwardAccount(transaction, input.awardId);

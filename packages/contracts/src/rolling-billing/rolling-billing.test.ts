@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   affiliateOwnReadSchema,
+  affiliateWithdrawalRequestSchema,
   affiliateWithdrawalViewSchema,
   isAffiliateWithdrawalSendUnknown,
   legacyHistoricalPaymentSchema,
@@ -505,5 +506,53 @@ describe("affiliate own read", () => {
       affiliateOwnReadSchema.safeParse({ ...read, balance: { ...read.balance, available: 100 } })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("P-09F affiliate withdrawal request: the wallet must be a trader wallet of its network", () => {
+  const request = (asset: string, network: string, wallet: string) => ({
+    amount: "100.00000000",
+    password: "correct horse battery staple",
+    destination: { asset, network, wallet, confirmWallet: wallet },
+  });
+  const accepts = (asset: string, network: string, wallet: string) =>
+    affiliateWithdrawalRequestSchema.safeParse(request(asset, network, wallet)).success;
+
+  it("accepts an ordinary address on every rail, with the network aliases the API accepts", () => {
+    expect(accepts("BTC", "bitcoin", "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")).toBe(true);
+    expect(accepts("BTC", "BTC", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy")).toBe(true);
+    expect(accepts("BTC", "BITCOIN_MAINNET", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")).toBe(
+      true,
+    );
+    expect(accepts("USDT", "trc20", "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top")).toBe(true);
+    expect(accepts("USDT", "ERC20", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed")).toBe(true);
+    expect(accepts("USDT", "BEP20", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359")).toBe(true);
+  });
+
+  it("refuses a wallet that only has the right length, a wrong-network address and an unknown network", () => {
+    expect(accepts("USDT", "TRC20", "TXunitTestWallet0000000000000001")).toBe(false);
+    expect(accepts("USDT", "ETHEREUM", "0xtestwallet0001")).toBe(false);
+    expect(accepts("BTC", "BTC", "bc1qtestwallet000000000000000001")).toBe(false);
+    expect(accepts("USDT", "TRC20", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed")).toBe(false);
+    expect(accepts("BTC", "BTC", "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top")).toBe(false);
+    expect(accepts("USDT", "BSC", "0x00000000000000000000000000000000000000001")).toBe(false);
+    expect(accepts("USDT", "SOLANA", "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top")).toBe(false);
+    expect(accepts("BTC", "TRC20", "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top")).toBe(false);
+  });
+
+  it("refuses the USDT token contracts and the zero and burn addresses", () => {
+    for (const [asset, network, wallet] of [
+      ["USDT", "TRC20", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"],
+      ["USDT", "ERC20", "0xdAC17F958D2ee523a2206206994597C13D831ec7"],
+      ["USDT", "BEP20", "0x55d398326f99059ff775485246999027b3197955"],
+      ["USDT", "BEP20", "0xdac17f958d2ee523a2206206994597c13d831ec7"],
+      ["BTC", "BTC", "1111111111111111111114oLvT2"],
+      ["BTC", "BTC", "1BitcoinEaterAddressDontSendf59kuE"],
+      ["USDT", "TRC20", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"],
+      ["USDT", "TRC20", "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy"],
+      ["USDT", "ERC20", "0x0000000000000000000000000000000000000000"],
+      ["USDT", "BEP20", "0x000000000000000000000000000000000000dEaD"],
+    ] as const)
+      expect(accepts(asset, network, wallet), `${network} ${wallet}`).toBe(false);
   });
 });

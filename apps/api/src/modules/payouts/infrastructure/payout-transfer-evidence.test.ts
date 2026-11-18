@@ -16,6 +16,7 @@ import {
   PAYOUT_TX_REFERENCE_INDEX,
   assertTxReferenceUnused,
   canonicalPayoutDestination,
+  configuredPayoutFirmWallets,
   expectedUsdtQuantity,
   rethrowDuplicateTxReference,
   usdtQuantityForNet,
@@ -328,7 +329,7 @@ const VALID: readonly { asset: PayoutAsset; network: string; wallet: string; can
     {
       asset: "USDT",
       network: "trc20",
-      wallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      wallet: "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top",
       canonical: "TRON_TRC20",
     },
     {
@@ -364,6 +365,9 @@ function untouchedDatabase() {
   return { database: database as never, touched };
 }
 
+/** P-09F: no firm wallet configured (the format and the static list still apply). */
+const NO_FIRM_WALLETS = () => ({ BTC: null, TRON: null, ETHEREUM: null, BSC: null });
+
 const protection = {
   keyring: {
     current: { id: "k1", keyBase64: Buffer.alloc(32, 7).toString("base64") },
@@ -384,7 +388,8 @@ describe("P-09B the rail's wallet format is enforced in the domain", () => {
   it("refuses a malformed wallet on every rail with the stable PAYOUT_DESTINATION_INVALID", () => {
     for (const row of MALFORMED) {
       expect(
-        () => canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row))),
+        () =>
+          canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), NO_FIRM_WALLETS),
         `${row.asset}/${row.network} ${row.wallet}`,
       ).toThrow(
         expect.objectContaining({ name: "PayoutDomainError", code: "PAYOUT_DESTINATION_INVALID" }),
@@ -394,7 +399,9 @@ describe("P-09B the rail's wallet format is enforced in the domain", () => {
 
   it("keeps a valid wallet and returns the canonical network", () => {
     for (const row of VALID) {
-      expect(canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)))).toEqual({
+      expect(
+        canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), NO_FIRM_WALLETS),
+      ).toEqual({
         asset: row.asset,
         network: row.canonical,
         walletNormalized: row.wallet,
@@ -412,6 +419,7 @@ describe("P-09B the rail's wallet format is enforced in the domain", () => {
             wallet: "TXunitTestWallet0000000000000001",
           }),
         ),
+        NO_FIRM_WALLETS,
       ),
     ).toThrow("PAYOUT_NETWORK_UNSUPPORTED");
   });
@@ -476,7 +484,10 @@ describe("P-09B the rail's wallet format is enforced in the domain", () => {
   it("the refusal reaches the client as a 4xx PAYOUT_DESTINATION_INVALID, never a 500", () => {
     let refusal: unknown;
     try {
-      canonicalPayoutDestination(confirmPayoutDestination(destinationOf(MALFORMED[3]!)));
+      canonicalPayoutDestination(
+        confirmPayoutDestination(destinationOf(MALFORMED[3]!)),
+        NO_FIRM_WALLETS,
+      );
     } catch (error: unknown) {
       refusal = error;
     }
@@ -494,5 +505,228 @@ describe("P-09B the rail's wallet format is enforced in the domain", () => {
       // The same answer as the existing domain refusal of a malformed wallet.
       expect(mapped.status).toBe(publicException(shortWallet).status);
     }
+  });
+});
+
+/**
+ * P-09F: addresses that pass the network's format check but that no trader can own. A payout to a
+ * token contract, a burn or zero address, or the firm's own payout wallet loses the funds (or pays
+ * the firm), so each is refused with the same PAYOUT_DESTINATION_INVALID as a malformed wallet.
+ */
+const NOT_A_TRADER_WALLET: readonly { asset: PayoutAsset; network: string; wallet: string }[] = [
+  // The USDT token contracts (USDT_TOKENS), in the letter case a trader could paste.
+  { asset: "USDT", network: "TRC20", wallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" },
+  { asset: "USDT", network: "ERC20", wallet: "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+  { asset: "USDT", network: "ERC20", wallet: "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
+  { asset: "USDT", network: "BEP20", wallet: "0x55d398326f99059ff775485246999027b3197955" },
+  { asset: "USDT", network: "BEP20", wallet: "0x55D398326F99059FF775485246999027B3197955" },
+  // The other EVM chain's USDT contract is not a trader wallet either.
+  { asset: "USDT", network: "BEP20", wallet: "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+  { asset: "USDT", network: "ERC20", wallet: "0x55d398326f99059ff775485246999027b3197955" },
+  // Zero and burn addresses on each network.
+  { asset: "BTC", network: "BTC", wallet: "1111111111111111111114oLvT2" },
+  { asset: "BTC", network: "BTC", wallet: "1BitcoinEaterAddressDontSendf59kuE" },
+  { asset: "USDT", network: "TRC20", wallet: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb" },
+  { asset: "USDT", network: "TRC20", wallet: "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy" },
+  { asset: "USDT", network: "ERC20", wallet: "0x0000000000000000000000000000000000000000" },
+  { asset: "USDT", network: "ERC20", wallet: "0x000000000000000000000000000000000000dEaD" },
+  { asset: "USDT", network: "BEP20", wallet: "0x0000000000000000000000000000000000000000" },
+  { asset: "USDT", network: "BEP20", wallet: "0x000000000000000000000000000000000000dead" },
+];
+
+/** Ordinary, valid addresses standing in for the firm's configured payout wallets. */
+const FIRM = {
+  BTC: "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy",
+  TRON: "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top",
+  ETHEREUM: "0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359",
+  BSC: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+} as const;
+const FIRM_WALLETS = () => FIRM;
+
+/** The firm wallets as a trader could type them: the bech32/EVM letter case may differ. */
+const FIRM_AS_DESTINATION: readonly { asset: PayoutAsset; network: string; wallet: string }[] = [
+  { asset: "BTC", network: "BITCOIN", wallet: FIRM.BTC },
+  { asset: "USDT", network: "TRON", wallet: FIRM.TRON },
+  { asset: "USDT", network: "ETHEREUM", wallet: "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359" },
+  { asset: "USDT", network: "BSC", wallet: FIRM.BSC.toLowerCase() },
+  // One key controls an EVM address on both chains: the firm's Ethereum wallet is the firm's on BSC.
+  { asset: "USDT", network: "BSC", wallet: FIRM.ETHEREUM },
+  { asset: "USDT", network: "ETHEREUM", wallet: FIRM.BSC },
+];
+
+describe("P-09F a destination no trader can own is refused", () => {
+  const refused: unknown = expect.objectContaining({
+    name: "PayoutDomainError",
+    code: "PAYOUT_DESTINATION_INVALID",
+  });
+
+  it("each fixture passes the network's format check today (the refusal is the new rule)", () => {
+    for (const row of [...NOT_A_TRADER_WALLET, ...FIRM_AS_DESTINATION])
+      expect(isValidPayoutWalletAddress(row.asset, row.network, row.wallet), row.wallet).toBe(true);
+  });
+
+  it("refuses every USDT token contract, on its own chain and on the other EVM chain", () => {
+    for (const row of NOT_A_TRADER_WALLET.slice(0, 7))
+      expect(
+        () =>
+          canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), NO_FIRM_WALLETS),
+        `${row.network} ${row.wallet}`,
+      ).toThrow(refused);
+  });
+
+  it("refuses the zero and burn addresses of every network", () => {
+    for (const row of NOT_A_TRADER_WALLET.slice(7))
+      expect(
+        () =>
+          canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), NO_FIRM_WALLETS),
+        `${row.network} ${row.wallet}`,
+      ).toThrow(refused);
+  });
+
+  it("refuses the firm's configured payout wallet of every chain, in any letter case", () => {
+    for (const row of FIRM_AS_DESTINATION)
+      expect(
+        () =>
+          canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), FIRM_WALLETS),
+        `${row.network} ${row.wallet}`,
+      ).toThrow(refused);
+  });
+
+  it("still accepts every ordinary wallet when firm wallets are configured elsewhere", () => {
+    const elsewhere = () => ({
+      BTC: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+      TRON: "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
+      ETHEREUM: "0x000000000000000000000000000000000000dEaD",
+      BSC: null,
+    });
+    for (const row of VALID.filter((valid) => valid.wallet !== VALID[2]!.wallet))
+      expect(
+        canonicalPayoutDestination(confirmPayoutDestination(destinationOf(row)), elsewhere).network,
+        row.wallet,
+      ).toBe(row.canonical);
+  });
+
+  it("reads the firm wallets only after the format and static checks pass", () => {
+    const read = vi.fn(() => FIRM);
+    expect(() =>
+      canonicalPayoutDestination(confirmPayoutDestination(destinationOf(MALFORMED[0]!)), read),
+    ).toThrow(refused);
+    expect(() =>
+      canonicalPayoutDestination(
+        confirmPayoutDestination(destinationOf(NOT_A_TRADER_WALLET[0]!)),
+        read,
+      ),
+    ).toThrow(refused);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("each request service refuses a token contract and a firm wallet before any database access", async () => {
+    for (const row of [NOT_A_TRADER_WALLET[0]!, FIRM_AS_DESTINATION[2]!]) {
+      const destination = destinationOf(row);
+      const universal = untouchedDatabase();
+      await expect(
+        (async () =>
+          new DrizzleUniversalPayoutService(
+            universal.database,
+            protection,
+            {} as never,
+            {} as never,
+            FIRM_WALLETS,
+          ).request({
+            userId: "user-1",
+            fundedAccountId: "11111111-1111-4111-8111-111111111111",
+            requestedAmount: "100.00000000",
+            destination,
+            idempotencyKey: "payout-key-0001",
+            passwordReentryVerified: true,
+            requestedAt: new Date(),
+          }))(),
+        `universal ${row.wallet}`,
+      ).rejects.toMatchObject({ code: "PAYOUT_DESTINATION_INVALID" });
+      expect(universal.touched).toEqual([]);
+
+      const prize = untouchedDatabase();
+      await expect(
+        (async () =>
+          new DrizzleCompetitionPrizePayoutService(
+            prize.database,
+            protection,
+            {} as never,
+            {} as never,
+            FIRM_WALLETS,
+          ).request({
+            userId: "user-1",
+            awardId: "22222222-2222-4222-8222-222222222222",
+            destination,
+            idempotencyKey: "prize-key-0001",
+            passwordReentryVerified: true,
+            requestedAt: new Date(),
+          }))(),
+        `competition prize ${row.wallet}`,
+      ).rejects.toMatchObject({ code: "PAYOUT_DESTINATION_INVALID" });
+      expect(prize.touched).toEqual([]);
+
+      const affiliate = untouchedDatabase();
+      await expect(
+        new AffiliateWithdrawalService(affiliate.database, protection, FIRM_WALLETS).request(
+          "user-1",
+          { amount: "100.00000000", destination, idempotencyKey: "withdrawal-key-0001" },
+        ),
+        `affiliate withdrawal ${row.wallet}`,
+      ).rejects.toMatchObject({ code: "PAYOUT_DESTINATION_INVALID" });
+      expect(affiliate.touched).toEqual([]);
+    }
+  });
+});
+
+describe("P-09F the production firm wallets come from the API configuration", () => {
+  /** Four distinct, valid wallets so a chain read into the wrong slot is visible. */
+  const chains = {
+    BTC: { firmWallet: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq" },
+    TRON: { firmWallet: "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top" },
+    ETHEREUM: { firmWallet: "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359" },
+    BSC: { firmWallet: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" },
+  };
+  const fakeConfig = () => ({ payoutReconciliation: { chains } }) as never;
+
+  it("maps each chain's PAYOUT_FIRM_WALLET_* to that chain and loads the configuration once", () => {
+    const load = vi.fn(fakeConfig);
+    const firmWallets = configuredPayoutFirmWallets(load);
+    expect(load).not.toHaveBeenCalled();
+    expect(firmWallets()).toEqual({
+      BTC: chains.BTC.firmWallet,
+      TRON: chains.TRON.firmWallet,
+      ETHEREUM: chains.ETHEREUM.firmWallet,
+      BSC: chains.BSC.firmWallet,
+    });
+    firmWallets();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses each configured firm wallet as a destination through the production reader", () => {
+    const firmWallets = configuredPayoutFirmWallets(fakeConfig);
+    for (const [asset, network, wallet] of [
+      ["BTC", "BTC", chains.BTC.firmWallet],
+      ["USDT", "TRC20", chains.TRON.firmWallet],
+      ["USDT", "ERC20", chains.ETHEREUM.firmWallet],
+      ["USDT", "BEP20", chains.BSC.firmWallet],
+    ] as const)
+      expect(
+        () =>
+          canonicalPayoutDestination(
+            confirmPayoutDestination(destinationOf({ asset, network, wallet })),
+            firmWallets,
+          ),
+        `${network} ${wallet}`,
+      ).toThrow(expect.objectContaining({ code: "PAYOUT_DESTINATION_INVALID" }) as unknown);
+  });
+
+  it("fails closed: a configuration that cannot be loaded refuses the destination, never accepts it", () => {
+    const firmWallets = configuredPayoutFirmWallets(() => {
+      throw new Error("CONFIGURATION_UNAVAILABLE");
+    });
+    expect(() =>
+      canonicalPayoutDestination(confirmPayoutDestination(destinationOf(VALID[0]!)), firmWallets),
+    ).toThrow("CONFIGURATION_UNAVAILABLE");
   });
 });

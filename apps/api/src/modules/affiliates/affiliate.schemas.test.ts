@@ -122,8 +122,8 @@ describe("affiliate request schemas", () => {
     const destination = {
       asset: "USDT",
       network: "TRC20",
-      wallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-      confirmWallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      wallet: "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top",
+      confirmWallet: "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top",
     };
     expect(
       ownWithdrawalSchema.safeParse({ amount: "100.00000000", password: "pw", destination })

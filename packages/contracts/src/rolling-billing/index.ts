@@ -814,19 +814,121 @@ export const affiliateOwnReadSchema = z
   .strict();
 export type AffiliateOwnRead = z.infer<typeof affiliateOwnReadSchema>;
 
+type PayoutWalletChain = "BTC" | "TRON" | "ETHEREUM" | "BSC";
+
+/** The payout network names the API accepts (apps/api payout-rail.ts) and the chain of each. */
+const PAYOUT_NETWORK_CHAINS: Readonly<Record<string, PayoutWalletChain>> = Object.freeze({
+  BTC: "BTC",
+  BITCOIN: "BTC",
+  BITCOIN_MAINNET: "BTC",
+  TRC20: "TRON",
+  TRON: "TRON",
+  TRON_TRC20: "TRON",
+  TRX: "TRON",
+  ERC20: "ETHEREUM",
+  ETH: "ETHEREUM",
+  ETHEREUM: "ETHEREUM",
+  ETHEREUM_ERC20: "ETHEREUM",
+  BEP20: "BSC",
+  BSC: "BSC",
+  BNB: "BSC",
+  BSC_BEP20: "BSC",
+});
+const PAYOUT_CHAIN_ASSET: Readonly<Record<PayoutWalletChain, "BTC" | "USDT">> = Object.freeze({
+  BTC: "BTC",
+  TRON: "USDT",
+  ETHEREUM: "USDT",
+  BSC: "USDT",
+});
+
+const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
+const BECH32 = "[02-9ac-hj-np-z]";
+const EVM_WALLET = /^0x[0-9a-fA-F]{40}$/;
+/**
+ * The address shape of each chain (P2PKH/P2SH or mainnet bech32 of 42 or 62 characters; Tron T +
+ * 33 Base58; EVM 0x + 40 hex). The checksums (Base58Check, bech32, EIP-55) are verified by the
+ * API (apps/api payout-wallet-address.ts), which stays the authority; this schema runs in the
+ * browser too, where node:crypto is not available.
+ */
+const PAYOUT_WALLET_SHAPES: Readonly<Record<PayoutWalletChain, RegExp>> = Object.freeze({
+  BTC: new RegExp(`^(?:[13]${BASE58}{25,34}|bc1(?:${BECH32}{39}|${BECH32}{59}))$`),
+  TRON: new RegExp(`^T${BASE58}{33}$`),
+  ETHEREUM: EVM_WALLET,
+  BSC: EVM_WALLET,
+});
+
+/**
+ * P-09F: addresses no trader can own (USDT token contracts, zero and burn addresses), refused as a
+ * payout or withdrawal destination. A copy of apps/api `PAYOUT_NON_DESTINATION_ADDRESSES`; an API
+ * test keeps the two equal. The firm's own wallets are configuration and are refused by the API.
+ */
+const EVM_NON_DESTINATION_WALLETS = Object.freeze([
+  "0xdac17f958d2ee523a2206206994597c13d831ec7",
+  "0x55d398326f99059ff775485246999027b3197955",
+  "0x0000000000000000000000000000000000000000",
+  "0x000000000000000000000000000000000000dead",
+]);
+export const PAYOUT_NON_DESTINATION_WALLETS: Readonly<
+  Record<PayoutWalletChain, readonly string[]>
+> = Object.freeze({
+  BTC: Object.freeze(["1111111111111111111114oLvT2", "1BitcoinEaterAddressDontSendf59kuE"]),
+  TRON: Object.freeze([
+    "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+    "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+    "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
+  ]),
+  ETHEREUM: EVM_NON_DESTINATION_WALLETS,
+  BSC: EVM_NON_DESTINATION_WALLETS,
+});
+
+/** EVM and bech32 letter case carries no identity; Base58 case does. */
+function comparableWallet(chain: PayoutWalletChain, wallet: string): string {
+  if (chain === "ETHEREUM" || chain === "BSC") return wallet.toLowerCase();
+  return /^bc1/i.test(wallet) ? wallet.toLowerCase() : wallet;
+}
+
+/** P-09F: the network must be a payout rail for the asset and the wallet an address of that chain. */
+const payoutWalletDestinationSchema = z
+  .object({
+    asset: z.enum(["BTC", "USDT"]),
+    network: z.string().trim().min(1).max(64),
+    wallet: z.string().trim().min(8).max(256),
+    confirmWallet: z.string().trim().min(8).max(256),
+  })
+  .strict()
+  .superRefine((destination, ctx) => {
+    const chain = PAYOUT_NETWORK_CHAINS[destination.network.toUpperCase().replace(/[\s-]+/g, "_")];
+    if (chain === undefined || PAYOUT_CHAIN_ASSET[chain] !== destination.asset) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["network"],
+        message: "Unsupported network for this asset",
+      });
+      return;
+    }
+    const wallet = destination.wallet;
+    // All-upper bech32 is valid; mixed case is not (the API refuses it too).
+    const shaped = chain === "BTC" && /^BC1[0-9A-Z]+$/.test(wallet) ? wallet.toLowerCase() : wallet;
+    const comparable = comparableWallet(chain, wallet);
+    if (
+      !PAYOUT_WALLET_SHAPES[chain].test(shaped) ||
+      PAYOUT_NON_DESTINATION_WALLETS[chain].some(
+        (refused) => comparableWallet(chain, refused) === comparable,
+      )
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["wallet"],
+        message: "Wallet address is not valid for this network",
+      });
+  });
+
 /** POST /affiliate/withdrawals (`ownWithdrawalSchema`); header `Idempotency-Key`. */
 export const affiliateWithdrawalRequestSchema = z
   .object({
     amount: usdAmountSchema,
     password: z.string().min(1).max(256),
-    destination: z
-      .object({
-        asset: z.enum(["BTC", "USDT"]),
-        network: z.string().trim().min(1).max(64),
-        wallet: z.string().trim().min(8).max(256),
-        confirmWallet: z.string().trim().min(8).max(256),
-      })
-      .strict(),
+    destination: payoutWalletDestinationSchema,
   })
   .strict();
 export type AffiliateWithdrawalRequest = z.infer<typeof affiliateWithdrawalRequestSchema>;

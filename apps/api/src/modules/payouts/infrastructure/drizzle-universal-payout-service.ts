@@ -29,6 +29,8 @@ import {
 } from "../../compliance/infrastructure/payout-compliance-check.js";
 import {
   canonicalPayoutDestination,
+  configuredPayoutFirmWallets,
+  type PayoutFirmWallets,
   payoutRailOrRefuse,
   transferRequestFingerprint,
   assertTxReferenceUnused,
@@ -266,6 +268,8 @@ export class DrizzleUniversalPayoutService {
     private readonly requestCompliance: PayoutRequestComplianceCheck = createPayoutComplianceCheck(
       loadApiConfig(),
     ),
+    /** P-09F: the firm's own payout wallets, refused as a destination (read on first request). */
+    private readonly firmWallets: () => PayoutFirmWallets = configuredPayoutFirmWallets(),
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
@@ -397,7 +401,10 @@ export class DrizzleUniversalPayoutService {
     /** Trusted client address, for the F-03 IP-country gate (unused until a resolver is wired). */
     readonly clientIp?: string | undefined;
   }) {
-    const destination = canonicalPayoutDestination(confirmPayoutDestination(input.destination));
+    const destination = canonicalPayoutDestination(
+      confirmPayoutDestination(input.destination),
+      this.firmWallets,
+    );
     const requestFingerprint = fingerprint({
       fundedAccountId: input.fundedAccountId,
       requestedAmount: input.requestedAmount,

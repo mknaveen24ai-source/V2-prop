@@ -1,6 +1,8 @@
+import { PAYOUT_NON_DESTINATION_WALLETS } from "@propfirm/contracts/rolling-billing";
 import { describe, expect, it } from "vitest";
 import {
   MANUAL_FIRM_WALLET_RAIL,
+  PAYOUT_NON_DESTINATION_ADDRESSES,
   PAYOUT_RAILS,
   USDT_TOKENS,
   assertPayoutProvider,
@@ -90,5 +92,36 @@ describe("P-02 payout rail (D-05)", () => {
     expect(assertPayoutProvider(" manual_firm_wallet ")).toBe(MANUAL_FIRM_WALLET_RAIL);
     for (const provider of ["TEST_PROVIDER", "FIREBLOCKS", "", "MANUAL"])
       expect(() => assertPayoutProvider(provider)).toThrow("PAYOUT_RAIL_UNKNOWN");
+  });
+});
+
+describe("P-09F addresses no trader can own", () => {
+  it("lists every USDT contract on both EVM chains and on Tron, plus the zero and burn addresses", () => {
+    const lower = (list: readonly string[]) => list.map((address) => address.toLowerCase()).sort();
+    const evm = [
+      USDT_TOKENS.ETHEREUM.contract,
+      USDT_TOKENS.BSC.contract,
+      "0x0000000000000000000000000000000000000000",
+      "0x000000000000000000000000000000000000dead",
+    ].sort();
+    expect(lower(PAYOUT_NON_DESTINATION_ADDRESSES.ETHEREUM)).toEqual(evm);
+    expect(lower(PAYOUT_NON_DESTINATION_ADDRESSES.BSC)).toEqual(evm);
+    expect([...PAYOUT_NON_DESTINATION_ADDRESSES.TRON].sort()).toEqual(
+      [
+        USDT_TOKENS.TRON.contract,
+        "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+        "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
+      ].sort(),
+    );
+    expect([...PAYOUT_NON_DESTINATION_ADDRESSES.BTC].sort()).toEqual(
+      ["1111111111111111111114oLvT2", "1BitcoinEaterAddressDontSendf59kuE"].sort(),
+    );
+  });
+
+  it("is the same list the contracts schema refuses (packages/contracts keeps a copy)", () => {
+    for (const chain of ["BTC", "TRON", "ETHEREUM", "BSC"] as const)
+      expect([...PAYOUT_NON_DESTINATION_WALLETS[chain]].sort(), chain).toEqual(
+        [...PAYOUT_NON_DESTINATION_ADDRESSES[chain]].sort(),
+      );
   });
 });

@@ -42,6 +42,37 @@ export const USDT_TOKENS = Object.freeze({
   TRON: Object.freeze({ contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", decimals: 6 }),
 } as const);
 
+/**
+ * P-09F: addresses that pass the network's format check but that no trader can own, so a payout
+ * destination naming one is refused (`PAYOUT_DESTINATION_INVALID`); paying one loses the funds.
+ *  - The USDT token contracts. Both EVM contracts are refused on both EVM chains: neither is a
+ *    trader wallet on either chain.
+ *  - Zero and burn addresses whose keys nobody holds: the EVM zero address and 0x…dEaD; the Tron
+ *    zero address (Base58Check of 0x41 + 20 zero bytes) and the Tron "black hole" address used for
+ *    token burns; the Bitcoin P2PKH address of the all-zero key hash and the vanity
+ *    "1BitcoinEater" burn address.
+ * Compared in each chain's normalized form (EVM letter case does not matter). The firm's own payout
+ * wallets come from configuration and are refused in infrastructure (`canonicalPayoutDestination`).
+ * packages/contracts keeps a copy (`PAYOUT_NON_DESTINATION_WALLETS`); a test keeps them equal.
+ */
+const EVM_NON_DESTINATIONS = Object.freeze([
+  USDT_TOKENS.ETHEREUM.contract,
+  USDT_TOKENS.BSC.contract,
+  "0x0000000000000000000000000000000000000000",
+  "0x000000000000000000000000000000000000dead",
+]);
+export const PAYOUT_NON_DESTINATION_ADDRESSES: Readonly<Record<PayoutChain, readonly string[]>> =
+  Object.freeze({
+    BTC: Object.freeze(["1111111111111111111114oLvT2", "1BitcoinEaterAddressDontSendf59kuE"]),
+    TRON: Object.freeze([
+      USDT_TOKENS.TRON.contract,
+      "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+      "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
+    ]),
+    ETHEREUM: EVM_NON_DESTINATIONS,
+    BSC: EVM_NON_DESTINATIONS,
+  });
+
 const HEX_64 = /^[0-9a-f]{64}$/i;
 const HEX_0X_64 = /^0x[0-9a-f]{64}$/i;
 

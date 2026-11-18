@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import type { ErrorCode } from "@propfirm/contracts/errors";
 import type { DatabaseTransaction } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
@@ -8,27 +9,77 @@ import {
   assertPayoutRail,
   assertPayoutTxReference,
   isValidPayoutWalletAddress,
+  PAYOUT_NON_DESTINATION_ADDRESSES,
   PayoutDomainError,
   resolvePayoutRail,
   type ImmutablePayoutDestination,
+  type PayoutChain,
   type PayoutRail,
 } from "../domain/index.js";
+import { normalizeChainAddress } from "./chain/addresses.js";
+
+/** P-09F: the firm's own payout wallet per chain, as configured (`PAYOUT_FIRM_WALLET_*`). */
+export type PayoutFirmWallets = Readonly<Record<PayoutChain, string | null>>;
+
+/** The configured firm wallets, read from the API configuration on first use and then kept. */
+export function configuredPayoutFirmWallets(
+  load: () => Pick<ApiConfig, "payoutReconciliation"> = loadApiConfig,
+): () => PayoutFirmWallets {
+  let wallets: PayoutFirmWallets | undefined;
+  return () => {
+    if (wallets === undefined) {
+      const { chains } = load().payoutReconciliation;
+      wallets = Object.freeze({
+        BTC: chains.BTC.firmWallet,
+        TRON: chains.TRON.firmWallet,
+        ETHEREUM: chains.ETHEREUM.firmWallet,
+        BSC: chains.BSC.firmWallet,
+      });
+    }
+    return wallets;
+  };
+}
+
+/** One key controls an EVM address on both EVM chains, so their firm wallets are refused on both. */
+const FIRM_WALLET_CHAINS: Readonly<Record<PayoutChain, readonly PayoutChain[]>> = {
+  BTC: ["BTC"],
+  TRON: ["TRON"],
+  ETHEREUM: ["ETHEREUM", "BSC"],
+  BSC: ["ETHEREUM", "BSC"],
+};
+
+function invalidDestination(): PayoutDomainError {
+  return new PayoutDomainError(
+    "PAYOUT_DESTINATION_INVALID" as ErrorCode,
+    "Payout wallet is invalid",
+  );
+}
 
 /**
  * P-02 (D-05): the destination as the payout stores it, with the network in its canonical form
  * (TRC20, tron, TRON_TRC20 all become TRON_TRC20). Refuses asset/network pairs outside the rail.
  * P-09B: also refuses a wallet that is not a valid address for that network, so a service path
  * that skips the HTTP schema cannot store one (`PAYOUT_DESTINATION_INVALID`).
+ * P-09F: also refuses an address no trader can own: a USDT token contract, a zero or burn address
+ * (`PAYOUT_NON_DESTINATION_ADDRESSES`) or the firm's own payout wallet. `firmWallets` is read only
+ * after the other checks pass; an unset or malformed firm wallet refuses nothing (the production
+ * start-up check, P-06, requires valid ones), while a configuration that cannot be read throws.
  */
 export function canonicalPayoutDestination(
   destination: ImmutablePayoutDestination,
+  firmWallets: () => PayoutFirmWallets,
 ): ImmutablePayoutDestination {
   const rail = assertPayoutRail(destination.asset, destination.network);
   if (!isValidPayoutWalletAddress(destination.asset, rail.network, destination.walletNormalized))
-    throw new PayoutDomainError(
-      "PAYOUT_DESTINATION_INVALID" as ErrorCode,
-      "Payout wallet is invalid",
-    );
+    throw invalidDestination();
+  const wallet = normalizeChainAddress(rail.chain, destination.walletNormalized);
+  const sameAs = (address: string | null) =>
+    address !== null && normalizeChainAddress(rail.chain, address) === wallet;
+  if (wallet === null || PAYOUT_NON_DESTINATION_ADDRESSES[rail.chain].some(sameAs))
+    throw invalidDestination();
+  const firm = firmWallets();
+  if (FIRM_WALLET_CHAINS[rail.chain].some((chain) => sameAs(firm[chain])))
+    throw invalidDestination();
   return Object.freeze({ ...destination, network: rail.network });
 }
 

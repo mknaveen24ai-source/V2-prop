@@ -25,6 +25,8 @@ import { moneyFromString, moneyToString } from "@propfirm/shared/pricing";
 import { FieldCipher } from "../../platform/security/field-encryption.js";
 import {
   canonicalPayoutDestination,
+  configuredPayoutFirmWallets,
+  type PayoutFirmWallets,
   payoutRailOrRefuse,
 } from "../payouts/infrastructure/payout-transfer-evidence.js";
 import {
@@ -221,6 +223,8 @@ export class AffiliateWithdrawalService {
     private readonly database: DatabaseClient,
     protection: ApiConfig["dataProtection"]["payoutDestination"] = loadApiConfig().dataProtection
       .payoutDestination,
+    /** P-09F: the firm's own payout wallets, refused as a destination (read on first request). */
+    private readonly firmWallets: () => PayoutFirmWallets = configuredPayoutFirmWallets(),
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
@@ -325,7 +329,10 @@ export class AffiliateWithdrawalService {
     }
     if (moneyFromString(amount).lt(moneyFromString(WITHDRAWAL_MINIMUM)))
       throw new AffiliateWithdrawalError("WITHDRAWAL_BELOW_MINIMUM");
-    const destination = canonicalPayoutDestination(confirmPayoutDestination(input.destination));
+    const destination = canonicalPayoutDestination(
+      confirmPayoutDestination(input.destination),
+      this.firmWallets,
+    );
     const wallet = walletHash(destination.walletNormalized);
 
     return this.transaction(async (tx) => {

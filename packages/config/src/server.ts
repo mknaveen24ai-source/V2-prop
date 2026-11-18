@@ -191,6 +191,7 @@ function checkDataKeyring(
   current: DataKey,
   previousField: string,
   previousRaw: string | undefined,
+  options: Readonly<{ currentValidatedElsewhere?: boolean }> = {},
 ): void {
   const previous = parsePreviousDataKeys(previousRaw);
   if (previous === null) {
@@ -204,7 +205,7 @@ function checkDataKeyring(
     [field, current],
     ...(previous ?? []).map((key) => [previousField, key] as const),
   ];
-  for (const [path, key] of keys) {
+  for (const [path, key] of options.currentValidatedElsewhere === true ? keys.slice(1) : keys) {
     const decoded = decodeCanonicalBase64(key.keyBase64);
     if (decoded === null || decoded.length !== 32 || isObviousWeakKey(key.keyBase64, decoded)) {
       context.addIssue({
@@ -356,6 +357,9 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ARGON2_TIME_COST: z.coerce.number().int().min(2).default(2),
     ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),
     ADMIN_TOTP_ENCRYPTION_KEY: z.string().default(localTotpEncryptionKey),
+    /** S-15: id stored with admin TOTP seeds encrypted by the current key; old ids stay readable. */
+    ADMIN_TOTP_ENCRYPTION_KEY_ID: dataKeyIdSchema.default("k1"),
+    ADMIN_TOTP_PREVIOUS_KEYS: z.string().optional(),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
     // S-07: per-IP budget, wider than the per-account one because traders can share an address.
@@ -761,6 +765,43 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         path: ["DSAR_EXPORT_ENCRYPTION_KEY_BASE64"],
         message: "The DSAR export key must be distinct from the KYC and payout-destination keys",
       });
+    }
+    // S-15: the admin TOTP keyring. The current key keeps its own checks above (strength,
+    // placeholder) and below (entropy); this adds the key id, the previous keys and uniqueness.
+    checkDataKeyring(
+      context,
+      value.APP_ENV,
+      "ADMIN_TOTP_ENCRYPTION_KEY",
+      { id: value.ADMIN_TOTP_ENCRYPTION_KEY_ID, keyBase64: value.ADMIN_TOTP_ENCRYPTION_KEY },
+      "ADMIN_TOTP_PREVIOUS_KEYS",
+      value.ADMIN_TOTP_PREVIOUS_KEYS,
+      { currentValidatedElsewhere: true },
+    );
+    const dataKeyMaterial = new Set([
+      value.KYC_DATA_ENCRYPTION_KEY_BASE64,
+      value.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+      value.DSAR_EXPORT_ENCRYPTION_KEY_BASE64,
+      value.IDENTITY_LINKAGE_HMAC_KEY_BASE64,
+      ...[
+        value.KYC_DATA_PREVIOUS_KEYS,
+        value.PAYOUT_DESTINATION_PREVIOUS_KEYS,
+        value.DSAR_EXPORT_PREVIOUS_KEYS,
+      ].flatMap((raw) => (parsePreviousDataKeys(raw) ?? []).map((key) => key.keyBase64)),
+    ]);
+    for (const [path, keyBase64] of [
+      ["ADMIN_TOTP_ENCRYPTION_KEY", value.ADMIN_TOTP_ENCRYPTION_KEY],
+      ...(parsePreviousDataKeys(value.ADMIN_TOTP_PREVIOUS_KEYS) ?? []).map(
+        (key) => ["ADMIN_TOTP_PREVIOUS_KEYS", key.keyBase64] as const,
+      ),
+    ] as const) {
+      if (dataKeyMaterial.has(keyBase64)) {
+        context.addIssue({
+          code: "custom",
+          path: [path],
+          message:
+            "Admin TOTP keys must be distinct from the KYC, payout, DSAR and identity-linkage keys",
+        });
+      }
     }
     const identityLinkageKey = decodeCanonicalBase64(value.IDENTITY_LINKAGE_HMAC_KEY_BASE64);
     if (
@@ -1234,7 +1275,8 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
       maxActiveSessions: number;
       totpPeriodSeconds: number;
       totpDriftSteps: number;
-      totpEncryptionKey: string;
+      /** S-15: current key encrypts new seeds as `v1:<id>:…`; previous keys only decrypt. */
+      totpKeyring: DataKeyring;
     }>;
     support: Readonly<{
       secret: string;
@@ -1522,7 +1564,10 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
         maxActiveSessions: parsed.ADMIN_MAX_ACTIVE_SESSIONS,
         totpPeriodSeconds: parsed.ADMIN_TOTP_PERIOD_SECONDS,
         totpDriftSteps: parsed.ADMIN_TOTP_DRIFT_STEPS,
-        totpEncryptionKey: parsed.ADMIN_TOTP_ENCRYPTION_KEY,
+        totpKeyring: dataKeyring(
+          { id: parsed.ADMIN_TOTP_ENCRYPTION_KEY_ID, keyBase64: parsed.ADMIN_TOTP_ENCRYPTION_KEY },
+          parsed.ADMIN_TOTP_PREVIOUS_KEYS,
+        ),
       }),
       support: Object.freeze({
         secret: parsed.SUPPORT_JWT_SECRET,

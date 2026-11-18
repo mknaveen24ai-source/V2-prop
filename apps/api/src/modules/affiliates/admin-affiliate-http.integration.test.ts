@@ -88,7 +88,7 @@ describe("admin affiliate HTTP surface", () => {
          (id,email_normalized,email_original,display_name,role,status,token_version,
           two_factor_enabled,totp_secret_encrypted,created_at,updated_at,version)
        VALUES ($1,$2,$2,'Affiliate HTTP Admin',$3,'ACTIVE',1,true,$4,$5,$5,0)`,
-      [adminId, email, role, encryptTotpSecret(secret, config.auth.admin.totpEncryptionKey), T0],
+      [adminId, email, role, encryptTotpSecret(secret, config.auth.admin.totpKeyring), T0],
     );
     await db.client.query(
       `INSERT INTO admin_credentials (admin_id,password_hash,password_changed_at,created_at,updated_at)

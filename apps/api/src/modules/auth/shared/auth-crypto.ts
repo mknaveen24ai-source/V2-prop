@@ -1,11 +1,7 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { DataKeyring } from "@propfirm/config/server";
 import * as argon2 from "argon2";
+import { FieldCipher, FieldEncryptionError } from "../../../platform/security/field-encryption.js";
 
 export interface PasswordHashParameters {
   readonly memoryKiB: number;
@@ -60,34 +56,39 @@ export function decodeRefreshCredential(
   return Object.freeze({ sessionId, secret });
 }
 
-export function encryptTotpSecret(plaintext: string, base64Key: string): string {
-  const key = Buffer.from(base64Key, "base64");
-  if (key.length !== 32) throw new Error("TOTP_ENCRYPTION_KEY_INVALID");
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
-  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  return [nonce, cipher.getAuthTag(), ciphertext]
-    .map((part) => part.toString("base64url"))
-    .join(".");
+/**
+ * S-15: admin TOTP seeds use the shared key-id envelope (`v1:<kid>:<nonce>.<tag>.<ciphertext>`,
+ * base64url parts) so the key can rotate. A value without a prefix was written before key ids
+ * existed (today's exact body format) and decrypts with the current key or a previous one.
+ * Errors keep the historical codes; no key, seed or ciphertext ever appears in an error.
+ */
+const TOTP_KEY_ID = /^v1:([A-Za-z0-9_-]{1,32}):/;
+
+function totpCipher(keyring: DataKeyring): FieldCipher {
+  try {
+    return new FieldCipher(keyring, "base64url");
+  } catch (error) {
+    throw new Error("TOTP_ENCRYPTION_KEY_INVALID", { cause: error });
+  }
 }
 
-export function decryptTotpSecret(encrypted: string, base64Key: string): string {
-  const key = Buffer.from(base64Key, "base64");
-  const parts = encrypted.split(".");
-  if (key.length !== 32 || parts.length !== 3) throw new Error("TOTP_SECRET_INVALID");
-  const [noncePart, tagPart, ciphertextPart] = parts;
-  if (noncePart === undefined || tagPart === undefined || ciphertextPart === undefined) {
-    throw new Error("TOTP_SECRET_INVALID");
+export function encryptTotpSecret(plaintext: string, keyring: DataKeyring): string {
+  return totpCipher(keyring).encrypt(plaintext);
+}
+
+export function decryptTotpSecret(encrypted: string, keyring: DataKeyring): string {
+  const cipher = totpCipher(keyring);
+  try {
+    return cipher.decrypt(encrypted);
+  } catch (error) {
+    if (error instanceof FieldEncryptionError && error.message === "FIELD_ENCRYPTION_KEY_UNKNOWN")
+      throw new Error("TOTP_KEY_UNKNOWN", { cause: error });
+    // S-10 (a truncated tag) and a failed authentication both land here.
+    throw new Error("TOTP_SECRET_INVALID", { cause: error });
   }
-  // S-10: only a full 16-byte GCM tag may authenticate.
-  const tag = Buffer.from(tagPart, "base64url");
-  if (tag.length !== 16) throw new Error("TOTP_SECRET_INVALID");
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(noncePart, "base64url"), {
-    authTagLength: 16,
-  });
-  decipher.setAuthTag(tag);
-  return Buffer.concat([
-    decipher.update(Buffer.from(ciphertextPart, "base64url")),
-    decipher.final(),
-  ]).toString("utf8");
+}
+
+/** The key id a stored value names, or null for a legacy value written without one. */
+export function totpKeyId(encrypted: string): string | null {
+  return TOTP_KEY_ID.exec(encrypted)?.[1] ?? null;
 }

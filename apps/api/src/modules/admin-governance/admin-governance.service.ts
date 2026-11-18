@@ -654,10 +654,7 @@ export class AdminGovernanceService {
     const secret =
       invitation.totp_secret_encrypted === null
         ? generateSecret({ length: 20 })
-        : decryptTotpSecret(
-            invitation.totp_secret_encrypted,
-            this.config.auth.admin.totpEncryptionKey,
-          );
+        : decryptTotpSecret(invitation.totp_secret_encrypted, this.config.auth.admin.totpKeyring);
     const newlyEnrolled = invitation.totp_secret_encrypted === null;
     // O-02: the (unauthenticated, invitation-token) enrolment step is attributed to the invited
     // admin. The generated TOTP secret is never part of the audit event.
@@ -666,7 +663,7 @@ export class AdminGovernanceService {
         await transaction.query(
           `UPDATE admin_invitations SET totp_secret_encrypted=$2
             WHERE id=$1 AND totp_secret_encrypted IS NULL AND consumed_at IS NULL`,
-          [invitation.id, encryptTotpSecret(secret, this.config.auth.admin.totpEncryptionKey)],
+          [invitation.id, encryptTotpSecret(secret, this.config.auth.admin.totpKeyring)],
         );
       }
       await recordAdminAuditEvent(transaction, {
@@ -702,7 +699,7 @@ export class AdminGovernanceService {
     }
     const secret = decryptTotpSecret(
       invitation.totp_secret_encrypted,
-      this.config.auth.admin.totpEncryptionKey,
+      this.config.auth.admin.totpKeyring,
     );
     const verification = await verifyTotp({
       secret,

@@ -27,7 +27,7 @@ try {
   const id = randomUUID();
   const normalized = email.toLowerCase();
   const passwordHash = await hashPassword(password, config.auth.argon2);
-  const encryptedTotp = encryptTotpSecret(totpSecret, config.auth.admin.totpEncryptionKey);
+  const encryptedTotp = encryptTotpSecret(totpSecret, config.auth.admin.totpKeyring);
   const existing = await database.query<{ id: string } & Record<string, unknown>>(
     "SELECT id FROM admin_identities WHERE email_normalized=$1",
     [normalized],

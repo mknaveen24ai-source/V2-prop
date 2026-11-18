@@ -417,7 +417,7 @@ export class AdminAuthService {
   }
 
   private async verifyTotp(encryptedSecret: string, token: string): Promise<boolean> {
-    const secret = decryptTotpSecret(encryptedSecret, this.config.auth.admin.totpEncryptionKey);
+    const secret = decryptTotpSecret(encryptedSecret, this.config.auth.admin.totpKeyring);
     const drift = this.config.auth.admin.totpDriftSteps * this.config.auth.admin.totpPeriodSeconds;
     const result = await verifyTotpToken({
       secret,

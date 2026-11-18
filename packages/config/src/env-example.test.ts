@@ -123,6 +123,15 @@ describe(".env.example deployment template (L-06)", () => {
     expect([...schemaKeys].filter((key) => !listed.has(key))).toEqual([]);
   });
 
+  it("S-15: lists the admin TOTP key id and previous keys as commented OPTIONAL entries", () => {
+    for (const name of ["ADMIN_TOTP_ENCRYPTION_KEY_ID", "ADMIN_TOTP_PREVIOUS_KEYS"]) {
+      const entry = template.find((candidate) => candidate.name === name);
+      expect(entry, name).toMatchObject({ active: false });
+      expect(entry?.marker, name).toMatch(/^# OPTIONAL \(default: /);
+      expect(schemaKeys.has(name), name).toBe(true);
+    }
+  });
+
   it("lists every variable docker-compose.prod.yml interpolates", () => {
     const listed = new Set(template.map((entry) => entry.name));
     expect([...composeVariables].filter((key) => !listed.has(key))).toEqual([]);

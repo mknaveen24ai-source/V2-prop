@@ -331,6 +331,92 @@ describe("S-01 deployment secret refusal", () => {
     ).toBe("/tmp/prop-venturas-dsar-exports");
   });
 
+  it("S-15: validates the admin TOTP keyring at boot and keeps it apart from data keys", () => {
+    const staging = environmentFor("staging");
+    const oldTotp = fixtureKey("previous-admin-totp");
+    expect(
+      loadApiConfig({
+        ...staging,
+        ADMIN_TOTP_ENCRYPTION_KEY_ID: "k2",
+        ADMIN_TOTP_PREVIOUS_KEYS: `k1:${oldTotp}`,
+      }).auth.admin.totpKeyring,
+    ).toEqual({
+      current: { id: "k2", keyBase64: DEPLOYED_ENVIRONMENT.ADMIN_TOTP_ENCRYPTION_KEY },
+      previous: [{ id: "k1", keyBase64: oldTotp }],
+    });
+    expect(loadApiConfig(staging).auth.admin.totpKeyring).toEqual({
+      current: { id: "k1", keyBase64: DEPLOYED_ENVIRONMENT.ADMIN_TOTP_ENCRYPTION_KEY },
+      previous: [],
+    });
+    const failingFields = (change: Readonly<Record<string, string>>): readonly string[] => {
+      try {
+        loadApiConfig({ ...staging, ...change });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigurationError);
+        return (error as Error).message.replace(/^Invalid api configuration: /, "").split(", ");
+      }
+      return [];
+    };
+    for (const [change, path] of [
+      [{ ADMIN_TOTP_ENCRYPTION_KEY_ID: "bad id:1" }, "ADMIN_TOTP_ENCRYPTION_KEY_ID"],
+      [{ ADMIN_TOTP_PREVIOUS_KEYS: "no-separator" }, "ADMIN_TOTP_PREVIOUS_KEYS"],
+      [{ ADMIN_TOTP_PREVIOUS_KEYS: "bad id:" + oldTotp }, "ADMIN_TOTP_PREVIOUS_KEYS"],
+      [
+        { ADMIN_TOTP_PREVIOUS_KEYS: `k0:${Buffer.alloc(32).toString("base64")}` },
+        "ADMIN_TOTP_PREVIOUS_KEYS",
+      ],
+      [
+        { ADMIN_TOTP_PREVIOUS_KEYS: `k0:${randomBytes(31).toString("base64")}` },
+        "ADMIN_TOTP_PREVIOUS_KEYS",
+      ],
+      [
+        { ADMIN_TOTP_PREVIOUS_KEYS: `k0:${LOCAL_ONLY_SECRETS.ADMIN_TOTP_ENCRYPTION_KEY}` },
+        "ADMIN_TOTP_PREVIOUS_KEYS",
+      ],
+      // A duplicate id, then duplicate key material, inside the TOTP ring.
+      [{ ADMIN_TOTP_PREVIOUS_KEYS: `k1:${oldTotp}` }, "ADMIN_TOTP_PREVIOUS_KEYS"],
+      [
+        { ADMIN_TOTP_PREVIOUS_KEYS: `k0:${DEPLOYED_ENVIRONMENT.ADMIN_TOTP_ENCRYPTION_KEY}` },
+        "ADMIN_TOTP_PREVIOUS_KEYS",
+      ],
+      // Domain separation: no TOTP key may be a KYC, payout, DSAR or identity-linkage key.
+      [
+        { ADMIN_TOTP_ENCRYPTION_KEY: DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64 },
+        "ADMIN_TOTP_ENCRYPTION_KEY",
+      ],
+      [
+        {
+          ADMIN_TOTP_ENCRYPTION_KEY: DEPLOYED_ENVIRONMENT.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+        },
+        "ADMIN_TOTP_ENCRYPTION_KEY",
+      ],
+      [
+        { ADMIN_TOTP_ENCRYPTION_KEY: DEPLOYED_ENVIRONMENT.DSAR_EXPORT_ENCRYPTION_KEY_BASE64 },
+        "ADMIN_TOTP_ENCRYPTION_KEY",
+      ],
+      [
+        { ADMIN_TOTP_ENCRYPTION_KEY: DEPLOYED_ENVIRONMENT.IDENTITY_LINKAGE_HMAC_KEY_BASE64 },
+        "ADMIN_TOTP_ENCRYPTION_KEY",
+      ],
+      [
+        { ADMIN_TOTP_PREVIOUS_KEYS: `k0:${DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64}` },
+        "ADMIN_TOTP_PREVIOUS_KEYS",
+      ],
+    ] as const) {
+      expect(failingFields(change), JSON.stringify(Object.keys(change))).toEqual([path]);
+    }
+    // Local and test keep their committed defaults and accept a well-formed ring.
+    expect(
+      loadApiConfig({
+        APP_ENV: "test",
+        NODE_ENV: "test",
+        DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+        REDIS_URL: "redis://localhost:6380",
+        ADMIN_TOTP_PREVIOUS_KEYS: `k0:${oldTotp}`,
+      }).auth.admin.totpKeyring.previous,
+    ).toEqual([{ id: "k0", keyBase64: oldTotp }]);
+  });
+
   it("S-03: deployments name a real payment provider; mock secrets stay private", () => {
     const staging = environmentFor("staging");
     const { PAYMENT_PROVIDER: _named, ...unnamed } = staging as Record<string, string>;

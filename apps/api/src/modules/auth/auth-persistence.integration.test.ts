@@ -151,7 +151,7 @@ describe("Trader, Admin and Support authentication persistence", () => {
          (id,email_normalized,email_original,display_name,role,status,token_version,
           two_factor_enabled,totp_secret_encrypted,created_at,updated_at,version)
        VALUES ($1,$2,$2,'Test Admin','SUPER_ADMIN','ACTIVE',1,true,$3,$4,$4,0)`,
-      [adminId, email, encryptTotpSecret(secret, config.auth.admin.totpEncryptionKey), NOW],
+      [adminId, email, encryptTotpSecret(secret, config.auth.admin.totpKeyring), NOW],
     );
     await testDatabase.client.query(
       `INSERT INTO admin_credentials

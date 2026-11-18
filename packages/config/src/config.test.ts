@@ -583,7 +583,8 @@ describe("typed runtime configuration", () => {
       accessTtlSeconds: 600,
       sessionTtlSeconds: 43_200,
     });
-    expect(Buffer.from(auth.admin.totpEncryptionKey, "base64")).toHaveLength(32);
+    expect(Buffer.from(auth.admin.totpKeyring.current.keyBase64, "base64")).toHaveLength(32);
+    expect(auth.admin.totpKeyring).toMatchObject({ current: { id: "k1" }, previous: [] });
   });
 
   it("[Rule 8] keeps Argon2id at or above the OWASP minimum cost and rejects weaker overrides", () => {
@@ -619,7 +620,7 @@ describe("typed runtime configuration", () => {
         TRADER_JWT_SECRET: localAuth.trader.secret,
         ADMIN_JWT_SECRET: localAuth.admin.secret,
         SUPPORT_JWT_SECRET: localAuth.support.secret,
-        ADMIN_TOTP_ENCRYPTION_KEY: localAuth.admin.totpEncryptionKey,
+        ADMIN_TOTP_ENCRYPTION_KEY: localAuth.admin.totpKeyring.current.keyBase64,
       }),
     ).toThrow("Invalid api configuration: authentication");
   });

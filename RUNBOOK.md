@@ -212,7 +212,7 @@ Generate values with `openssl rand -base64 32` (`openssl rand -hex 32` for `REDI
 | `REDIS_PASSWORD`                                                                              | redis, api, engine, worker           | `dc up -d redis api engine worker`                           | All healthy; rate limits work (Redis reachable)                                                              |
 | `DATABASE_URL` credentials                                                                    | migrate, api, engine, worker, backup | rotate at the provider, then `dc up -d`                      | All healthy; a backup now succeeds                                                                           |
 | `RESEND_API_KEY`, `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`, `NOWPAYMENTS_AUTH_*`       | api, worker                          | rotate at the provider, then `dc up -d --no-deps api worker` | Test email sends; a test invoice appears in NOWPayments' dashboard; no new IPN signature failures            |
-| `ADMIN_TOTP_ENCRYPTION_KEY`                                                                   | —                                    | **do not rotate** (no keyring, no re-enrolment)              | See [Leaked secret](#leaked-secret)                                                                          |
+| `ADMIN_TOTP_ENCRYPTION_KEY` (keyring, S-15)                                                   | api                                  | `dc up -d --no-deps api`, then the re-encryption job         | See [Rotate the Admin TOTP key](#rotate-the-admin-totp-key): boot check passes, `--check` exits 0            |
 
 **KYC / payout key rotation (key ids):**
 
@@ -227,6 +227,25 @@ dc up -d --no-deps api
 ```
 
 New writes carry `v1:k2:`; older values keep decrypting with `k1`. Keep every previous key in `.env` and in the backup key escrow until no stored value uses it.
+
+### Rotate the Admin TOTP key
+
+`ADMIN_TOTP_ENCRYPTION_KEY` encrypts the admins' authenticator seeds. Stored values carry a key id (`v1:<id>:…`); values written before key ids existed have none and still decrypt. Rotate only after a suspected leak or when a key holder leaves, plus one rehearsal before launch; there is no calendar schedule (D-90).
+
+Add a key and rotate:
+
+1. Generate the new key: `openssl rand -base64 32`. Put it in the backup key escrow first ([backup-restore.md](docs/08-infrastructure/backup-restore.md) › Encryption and key escrow, step 6).
+2. In `.env`: `ADMIN_TOTP_PREVIOUS_KEYS=k1:<current key>` (append with a comma if already set; use the current id, default `k1`), then `ADMIN_TOTP_ENCRYPTION_KEY=<new key>` and `ADMIN_TOTP_ENCRYPTION_KEY_ID=k2`. The TOTP keys must differ from every KYC, payout, DSAR and identity-linkage key; the API refuses to start otherwise.
+3. `dc up -d --no-deps api`. The start-up check must pass: `dc logs --since 5m api | grep AdminTotpKeySelfTest` shows the stored values per key id. A refusal (`TOTP_KEY_SELF_TEST_FAILED`) names the key id and table; fix `.env`, never the data.
+4. `dc exec api node dist/scripts/rewrap-admin-totp.js`, then `dc exec api node dist/scripts/rewrap-admin-totp.js --check`. The check must exit 0. Exit 1 lists `undecryptableRows` (table and row id): put the missing key back into `ADMIN_TOTP_PREVIOUS_KEYS` and rerun, or disable and re-invite that admin. Exit 2 means another run holds the lock, or a wrong argument. Each rewrapped row writes one `ADMIN_TOTP_KEY_REWRAPPED` row to `security_events`; nobody is signed out.
+5. One admin signs in with TOTP to confirm.
+
+Retire the old key:
+
+6. Only after `--check` exits 0: remove `k1` from `ADMIN_TOTP_PREVIOUS_KEYS` and `dc up -d --no-deps api`. The start-up check proves no stored value still uses `k1`.
+7. Keep `k1` in the escrow until the oldest backup taken before step 4 has aged out (about 12 months, D-27): restoring such a backup needs it. Same rule as the KYC keys.
+
+After a restore: run `--check`. If a value under a retired id appears, add that key back from escrow to `ADMIN_TOTP_PREVIOUS_KEYS`, run the job, then retire it again.
 
 **Auth-email key:** wait until the email backlog is 0 (`prop_venturas_outbox_pending_messages` in Grafana, or `dc logs worker | grep AUTH_EMAIL`), stop the worker (`dc stop worker`), rotate on api + worker, `dc up -d --no-deps api worker`.
 
@@ -380,7 +399,7 @@ dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}
 **Action**
 
 1. Rotate the class immediately (table above). For JWT secrets also revoke sessions: Admin → Admin users → **Revoke sessions** for every admin; traders → **Sign out all trader sessions** where abuse is suspected.
-2. `ADMIN_TOTP_ENCRYPTION_KEY` cannot be rotated without locking out every admin. Leaked alone it is not enough to log in (passwords are still required); rotate admin passwords, revoke admin sessions and escalate for a planned keyring change.
+2. `ADMIN_TOTP_ENCRYPTION_KEY`: rotate it at once with [Rotate the Admin TOTP key](#rotate-the-admin-totp-key) (steps 1 to 6); admins keep signing in. Leaked alone it is not enough to log in (passwords are still required). If a database copy leaked too, the seeds themselves are exposed: until forced re-enrolment exists (row S-15B), disable and re-invite the affected admins, and revoke their sessions.
 3. KYC/payout keys: rotate with a new key id (stored values stay readable); treat the old key as compromised for any copied database dump.
 4. Leaked in Git: rotate first. Rewriting history needs founder authorization; the secret is burned either way.
 5. Check the rest: `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 detect --source /repo` (the pinned image used by CI).

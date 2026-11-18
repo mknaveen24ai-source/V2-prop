@@ -11,6 +11,7 @@ import {
   AuthorityGenerationMonitor,
 } from "./platform/http/authority-generation.guard.js";
 import { RequestIdMiddleware } from "./platform/http/request-id.middleware.js";
+import { AdminTotpKeySelfTestBootGate } from "./platform/security/admin-totp-key-self-test.js";
 import { DataKeySelfTestBootGate } from "./platform/security/data-key-self-test.js";
 import { PlatformModule } from "./platform/platform.module.js";
 import { SupportModule } from "./modules/support/support.module.js";
@@ -75,6 +76,7 @@ import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscripti
     AuthorityBootGate,
     // DB-02: the process refuses to boot when the configured KYC key cannot read its own data.
     DataKeySelfTestBootGate,
+    AdminTotpKeySelfTestBootGate, // S-15: refuses to boot when the admin TOTP keys cannot read seeds.
     { provide: APP_GUARD, useClass: AuthorityGenerationGuard },
   ],
 })

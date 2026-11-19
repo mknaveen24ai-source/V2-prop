@@ -159,13 +159,16 @@ export function expectedUsdtQuantity(rail: PayoutRail, net: string | null): stri
 /** One satoshi: the smallest BTC unit. A BTC quantity has at most 8 decimals. */
 const SATOSHI = "0.00000001";
 const BTC_DECIMALS = 8;
+/** `payout_provider_transfers.btc_usd_rate` is NUMERIC(24,8) (migration 0055). */
+const RATE_DECIMALS = 8;
 
 /**
  * D-89 (P-08): the BTC quantity is the trader net divided by the recorded BTC/USD rate, rounded
  * down or up to whole satoshis. Checked by comparing products, never by dividing:
  * |quantity x rate - net| < 1 satoshi x rate (strict, so a net / rate on the grid allows only that
  * quantity). The 64-digit money Decimal (`moneyFromString`) keeps every NUMERIC(24,8) product exact;
- * a value outside NUMERIC(24,8) cannot be recorded and is refused the same way.
+ * a value outside NUMERIC(24,8), including a rate with more than 8 decimals (P-08B), cannot be
+ * recorded as checked and is refused the same way.
  */
 function btcQuantityMatchesNet(quantity: string, rate: string, net: string): boolean {
   let exact;
@@ -180,6 +183,9 @@ function btcQuantityMatchesNet(quantity: string, rate: string, net: string): boo
     throw error;
   }
   if (exact.quantity.decimalPlaces() > BTC_DECIMALS) return false;
+  // P-08B: the rate is stored as NUMERIC(24,8); a finer rate would be recorded rounded, so the
+  // evidence would differ from the rate checked here.
+  if (exact.rate.decimalPlaces() > RATE_DECIMALS) return false;
   return exact.quantity
     .times(exact.rate)
     .minus(exact.net)

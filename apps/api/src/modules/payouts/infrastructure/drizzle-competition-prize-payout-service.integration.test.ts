@@ -49,6 +49,9 @@ describe("Competition cash prize payout authority", () => {
   const gateAwardId = randomUUID();
   const gateDefinitionId = randomUUID();
   const gateValue = { currency: "USD", amount: "20.00" };
+  const btcAwardId = randomUUID();
+  const btcDefinitionId = randomUUID();
+  const btcValue = { currency: "USD", amount: "60.00" };
 
   beforeAll(async () => {
     previousEncryptionKey = process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
@@ -160,6 +163,13 @@ describe("Competition cash prize payout authority", () => {
           config_version,created_by_admin_id,created_at)
        VALUES ($1,$2,1,1,'CASH',$3::jsonb,1,$4,$5)`,
       [gateDefinitionId, competitionId, JSON.stringify(gateValue), adminId, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO competition_reward_definitions
+         (id,competition_id,placement_from,placement_to,reward_type,reward_config,
+          config_version,created_by_admin_id,created_at)
+       VALUES ($1,$2,1,1,'CASH',$3::jsonb,1,$4,$5)`,
+      [btcDefinitionId, competitionId, JSON.stringify(btcValue), adminId, NOW],
     );
     await database.client.query(`UPDATE competitions SET status='COMPLETED' WHERE id=$1`, [
       competitionId,
@@ -495,6 +505,100 @@ describe("Competition cash prize payout authority", () => {
     expect(ledger.rows[0]?.count).toBe(0);
     await clear(beforePaid);
     await expect(payouts.markPaid(evidence)).resolves.toMatchObject({ status: "PAID" });
+  });
+
+  it("D-48 / D-89 / P-08B: a BTC prize refuses a missing rate, a wrong quantity and an over-precise rate, and writes nothing", async () => {
+    // Runs under the COMPETITION KYC approval of the F-01 case above.
+    await database.client.query(
+      `INSERT INTO competition_prize_awards
+         (id,competition_id,entry_id,reward_definition_id,user_id,participant_type,
+          placement,reward_type,configured_value,source_config_version,status,created_at,version)
+       VALUES ($1,$2,$3,$4,$5,'REAL',1,'CASH',$6::jsonb,1,'READY',$7,0)`,
+      [btcAwardId, competitionId, entryId, btcDefinitionId, userId, JSON.stringify(btcValue), NOW],
+    );
+    const wallet = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    const requested = await payouts.request({
+      userId,
+      awardId: btcAwardId,
+      destination: { asset: "BTC", network: "BITCOIN", wallet, confirmWallet: wallet },
+      idempotencyKey: "competition-prize-btc",
+      passwordReentryVerified: true,
+      requestedAt: NOW,
+    });
+    expect(requested).toMatchObject({
+      asset: "BTC",
+      network: "BITCOIN_MAINNET",
+      traderNetAmount: "60.00000000",
+    });
+    let current = requested;
+    for (const action of ["START_REVIEW", "APPROVE", "MARK_PROCESSING"] as const)
+      current = await payouts.transition({
+        payoutId: current.id,
+        expectedVersion: BigInt(current.version),
+        adminId: dutyAdmin(action),
+        action,
+        reason: "Award and KYC verified",
+        at: NOW,
+      });
+    const evidence = {
+      payoutId: current.id,
+      expectedVersion: BigInt(current.version),
+      adminId: payerId,
+      provider: "MANUAL_FIRM_WALLET",
+      providerReference: txRef(`provider-btc-${current.id}`),
+      providerIdempotencyKey: `provider-key-${current.id}`,
+      assetQuantity: "0.00060000",
+      at: NOW,
+    };
+    const written = async () =>
+      (
+        await database.client.query<{
+          status: string;
+          version: string;
+          transfers: number;
+          ledger: number;
+          audit: number;
+          award_status: string;
+        }>(
+          `SELECT payout.status, payout.version::text AS version,
+                  (SELECT count(*)::integer FROM payout_provider_transfers
+                    WHERE payout_id=payout.id) AS transfers,
+                  (SELECT count(*)::integer FROM ledger_transactions
+                    WHERE source_id=payout.id) AS ledger,
+                  (SELECT count(*)::integer FROM admin_audit_events) AS audit,
+                  (SELECT status FROM competition_prize_awards WHERE id=$2) AS award_status
+             FROM payout_requests payout WHERE payout.id=$1`,
+          [current.id, btcAwardId],
+        )
+      ).rows[0];
+    const before = await written();
+    expect(before).toMatchObject({ status: "PROCESSING", transfers: 0, ledger: 0 });
+    const refusals: [Partial<typeof evidence> & { btcUsdRate?: string }, string][] = [
+      // D-48: the BTC/USD rate is required evidence.
+      [{}, "PAYOUT_BTC_RATE_REQUIRED"],
+      // D-89: 60 USD at 100000 USD/BTC is 0.0006 BTC; ten times that is refused.
+      [
+        { assetQuantity: "0.00600000", btcUsdRate: "100000.00000000" },
+        "PAYOUT_BTC_QUANTITY_RATE_MISMATCH",
+      ],
+      // P-08B: a 9-decimal rate would be stored rounded to NUMERIC(24,8); refused, not rounded.
+      [{ btcUsdRate: "100000.000000001" }, "PAYOUT_BTC_QUANTITY_RATE_MISMATCH"],
+    ];
+    for (const [change, code] of refusals) {
+      await expect(payouts.markPaid({ ...evidence, ...change }), code).rejects.toThrow(code);
+      expect(await written(), code).toEqual(before);
+    }
+    await expect(
+      payouts.markPaid({ ...evidence, btcUsdRate: "100000.00000000" }),
+    ).resolves.toMatchObject({ status: "PAID" });
+    const transfer = await database.client.query<{ asset_quantity: string; btc_usd_rate: string }>(
+      `SELECT asset_quantity::text, btc_usd_rate::text FROM payout_provider_transfers
+        WHERE payout_id=$1`,
+      [current.id],
+    );
+    expect(transfer.rows).toEqual([
+      { asset_quantity: "0.00060000", btc_usd_rate: "100000.00000000" },
+    ]);
   });
 
   it("F-03: restricted country, age and screening gates apply to prize payouts", async () => {

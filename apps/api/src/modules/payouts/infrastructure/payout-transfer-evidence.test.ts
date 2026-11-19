@@ -209,6 +209,17 @@ describe("P-08 BTC quantity matches trader net at the recorded rate", () => {
     expect(() => paid("60.00000000", "0.00000001", "10000000000000000.00000000")).toThrow(MISMATCH);
   });
 
+  it("P-08B: refuses a rate with more than 8 decimals, which NUMERIC(24,8) would store rounded", () => {
+    // Without the guard 0.00060000 x 100000.000000001 - 60 = 6e-13 < 1 sat x rate would pass, yet
+    // the transfer would record 100000.00000000: the stored evidence would not be the rate checked.
+    expect(() => paid("60.00000000", "0.00060000", "100000.000000001")).toThrow(MISMATCH);
+    expect(() => paid("60.00000000", "0.00085714", "69999.999999995")).toThrow(MISMATCH);
+    // Trailing zeros are not extra decimals: the stored value equals the value checked.
+    expect(paid("60.00000000", "0.00060000", "100000.000000000").btcUsdRate).toBe(
+      "100000.000000000",
+    );
+  });
+
   it("matches the BigInt oracle on large values, where 20-digit Decimal arithmetic would round", () => {
     const cases: [string, string][] = [
       ["9999999.99999999", "99999.99999999"],

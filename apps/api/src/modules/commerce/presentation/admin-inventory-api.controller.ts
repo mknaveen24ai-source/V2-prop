@@ -18,11 +18,13 @@ import {
   type CreateInventoryWindowRequest,
   type UpdateInventoryWindowRequest,
 } from "./admin-inventory-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@AdminRoute()
 @Controller("admin/inventory")
 export class AdminInventoryApiController {
   private readonly config = loadApiConfig();

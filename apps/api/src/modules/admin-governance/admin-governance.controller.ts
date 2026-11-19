@@ -48,6 +48,7 @@ import { AdminGovernanceService } from "./admin-governance.service.js";
 import { AdminBreakGlassService } from "./admin-break-glass.service.js";
 import { AdminBalanceService } from "./admin-balance.service.js";
 import { AdminPrivilegedActionPolicy } from "./admin-privileged-action.policy.js";
+import { AdminRoute, Public } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -62,6 +63,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@AdminRoute()
 @Controller("admin")
 export class AdminGovernanceController {
   private readonly config = loadApiConfig();
@@ -351,6 +353,9 @@ export class AdminGovernanceController {
     return envelope(request, await this.governance.revokeAdminSessions(context, id, input));
   }
 
+  @Public(
+    "An invited admin has no account yet: the handler checks the invitation token and the origin.",
+  )
   @Post("invitations/setup")
   @AdminAudit({ action: "ADMIN_INVITATION_TOTP_ENROLLMENT_START", targetType: "ADMIN_INVITATION" })
   async setupInvitation(
@@ -361,6 +366,9 @@ export class AdminGovernanceController {
     return envelope(request, await this.governance.setupInvitation(input));
   }
 
+  @Public(
+    "An invited admin has no account yet: the handler checks the invitation token and the origin.",
+  )
   @Post("invitations/complete")
   @AdminAudit({ action: "ADMIN_INVITATION_COMPLETE", targetType: "ADMIN_INVITATION" })
   async completeInvitation(

@@ -2,8 +2,10 @@ import { Controller, Header, Headers, HttpCode, Post } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { PayoutChainReconciliationService } from "../infrastructure/payout-chain-reconciliation.service.js";
+import { InternalRoute } from "../../../platform/security/route-audience.js";
 
 /** P-02: the Worker's trigger for the on-chain check of paid payouts (service-to-service only). */
+@InternalRoute()
 @Controller("internal/payouts")
 export class InternalPayoutReconciliationController {
   private readonly config = loadApiConfig();

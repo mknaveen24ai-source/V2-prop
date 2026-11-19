@@ -20,6 +20,7 @@ import {
   type CreatePolicyDraftRequest,
   type PublishPolicyRequest,
 } from "./policy-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -31,6 +32,7 @@ function envelope(request: HttpRequest, data: unknown) {
 
 const idSchema = z.string().uuid();
 
+@AdminRoute()
 @Controller("admin/policies")
 export class AdminPolicyApiController {
   private readonly config = loadApiConfig();

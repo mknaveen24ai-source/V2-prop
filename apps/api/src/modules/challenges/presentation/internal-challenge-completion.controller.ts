@@ -5,7 +5,9 @@ import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { RequestChallengeCompletionReviewUseCase } from "../application/index.js";
+import { InternalRoute } from "../../../platform/security/route-audience.js";
 
+@InternalRoute()
 @Controller("internal/challenges")
 export class InternalChallengeCompletionController {
   private readonly config = loadApiConfig();

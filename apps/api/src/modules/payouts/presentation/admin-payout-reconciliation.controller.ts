@@ -13,6 +13,7 @@ import {
 } from "../../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { PayoutChainReconciliationService } from "../infrastructure/payout-chain-reconciliation.service.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -40,6 +41,7 @@ function envelope(request: HttpRequest, data: unknown) {
 }
 
 /** P-02 (D-44): Admin view of the on-chain reconciliation and the audited way to reopen a final result. */
+@AdminRoute()
 @Controller("admin/payouts")
 export class AdminPayoutReconciliationController {
   private readonly config = loadApiConfig();

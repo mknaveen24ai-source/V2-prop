@@ -16,6 +16,7 @@ import {
   AdminPhaseHistoryReadService,
   type AdminHistoryAccess,
 } from "../application/admin-phase-history-read.service.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -31,6 +32,7 @@ const historyQuery = new ZodValidationPipe(adminTradeHistoryQuerySchema);
  * need a further capability (ACCOUNT_OPERATIONS_READ, CHALLENGE_REVIEW_READ, AUDIT_READ) are
  * returned only when the caller holds it, so navigation never broadens access.
  */
+@AdminRoute()
 @Controller("admin")
 export class AdminPhaseHistoryController {
   constructor(

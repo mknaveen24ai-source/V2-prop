@@ -2,10 +2,12 @@ import { Controller, Headers, HttpCode, Inject, Post } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { FraudScanService } from "./fraud-scan.service.js";
+import { InternalRoute } from "../../platform/security/route-audience.js";
 
 /** Worker-triggered F-01 scan: signals that need the API's keys, then linkage and the
  * funded-capital cap. Authenticated like every internal route: the shared service secret, and
  * never a browser (an Origin header is refused). */
+@InternalRoute()
 @Controller("internal/fraud")
 export class InternalFraudController {
   private readonly config = loadApiConfig();

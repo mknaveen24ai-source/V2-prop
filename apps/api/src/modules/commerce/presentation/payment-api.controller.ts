@@ -18,6 +18,7 @@ import {
   initiateChallengePaymentSchema,
   type InitiateChallengePaymentRequest,
 } from "./payment-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -30,6 +31,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller("challenge-checkouts")
 export class PaymentApiController {
   private readonly config = loadApiConfig();

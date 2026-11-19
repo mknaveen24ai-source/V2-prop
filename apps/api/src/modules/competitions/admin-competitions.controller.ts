@@ -26,6 +26,7 @@ import {
   type UpdateCompetitionInput,
 } from "./competition.schemas.js";
 import { CompetitionService } from "./competition.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -40,6 +41,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@AdminRoute()
 @Controller("admin/competitions")
 export class AdminCompetitionsController {
   private readonly config = loadApiConfig();

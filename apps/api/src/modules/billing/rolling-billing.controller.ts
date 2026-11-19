@@ -56,6 +56,7 @@ import { PolicyService } from "../policies/application/index.js";
 import { checkoutAcceptanceRequired } from "../policies/domain/index.js";
 import { RollingBillingError, type IssueResult } from "./billing-port.js";
 import { RollingBillingService } from "./rolling-billing-service.js";
+import { AdminRoute, TraderRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -167,6 +168,7 @@ function issued(request: HttpRequest, result: IssueResult) {
 // Trader routes
 // ---------------------------------------------------------------------------------------------
 
+@TraderRoute()
 @Controller("billing")
 export class RollingBillingController {
   private readonly config = loadApiConfig();
@@ -466,6 +468,7 @@ function sizeText(value: string): string {
 // Admin routes
 // ---------------------------------------------------------------------------------------------
 
+@AdminRoute()
 @Controller("admin/billing")
 export class AdminRollingBillingController {
   private readonly config = loadApiConfig();
@@ -545,6 +548,7 @@ export class AdminRollingBillingController {
  * A campaign that could make an invoice free needs a Super Admin and a `COUPON_FREE_GRANT` proof,
  * exactly like the legacy route; the service refuses it otherwise before writing anything.
  */
+@AdminRoute()
 @Controller("admin/coupons")
 export class AdminRollingCouponController {
   private readonly config = loadApiConfig();

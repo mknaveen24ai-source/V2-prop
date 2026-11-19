@@ -18,6 +18,7 @@ import { SupportModule } from "./modules/support/support.module.js";
 import { UsersModule } from "./modules/users/users.module.js";
 import { RealtimeAuthModule } from "./modules/realtime/realtime-auth.module.js";
 import { TradingModule } from "./modules/trading/trading.module.js";
+import { RouteAudienceGuard } from "./platform/security/route-audience.guard.js";
 import { ComplianceModule } from "./modules/compliance/compliance.module.js";
 import { FundedModule } from "./modules/funded/funded.module.js";
 import { PayoutsModule } from "./modules/payouts/payouts.module.js";
@@ -70,6 +71,8 @@ import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscripti
   ],
   providers: [
     { provide: APP_FILTER, useClass: ApiErrorFilter },
+    // A-01: default deny; every route declares its audience (route-audience-coverage.test.ts).
+    { provide: APP_GUARD, useClass: RouteAudienceGuard },
     // Phase 9 owner-generation fence (design 3): the process refuses to boot unless the database
     // generation is LIVE, and a guarded mutation is refused with 503 once it is not.
     AuthorityGenerationMonitor,

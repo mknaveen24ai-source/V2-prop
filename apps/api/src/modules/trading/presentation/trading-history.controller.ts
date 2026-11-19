@@ -9,11 +9,13 @@ import {
   historicalSymbolSchema,
   type HistoricalBarsRequestQuery,
 } from "./trading.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@TraderRoute()
 @Controller("trading")
 export class TradingHistoryController {
   constructor(

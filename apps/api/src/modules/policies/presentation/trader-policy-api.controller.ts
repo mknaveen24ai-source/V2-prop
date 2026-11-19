@@ -7,6 +7,7 @@ import { headerValue, parseCookies, type BrowserRequest } from "../../auth/share
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { PolicyService } from "../application/index.js";
 import { acceptPoliciesSchema, type AcceptPoliciesRequest } from "./policy-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -20,6 +21,7 @@ function envelope(request: HttpRequest, data: unknown) {
 }
 
 /** Re-acceptance (D-09). These routes stay reachable while acceptance is outstanding. */
+@TraderRoute()
 @Controller("me/policies")
 export class TraderPolicyApiController {
   private readonly config = loadApiConfig();

@@ -10,6 +10,7 @@ import { TraderAuthService } from "../auth/trader/index.js";
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
 import { COMPLIANCE_GATES, type ComplianceGates } from "../compliance/infrastructure/index.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
+import { TraderRoute } from "../../platform/security/route-audience.js";
 
 const empty = z.object({}).strict();
 
@@ -21,6 +22,7 @@ const empty = z.object({}).strict();
  * `RollingBillingController`. The billing port behind `InitiateBillingPayment` refuses a legacy
  * obligation with `LEGACY_BILLING_RETIRED` before any write.
  */
+@TraderRoute()
 @Controller("billing")
 export class BillingPaymentController {
   private readonly config = loadApiConfig();

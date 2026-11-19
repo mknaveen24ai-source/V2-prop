@@ -15,8 +15,10 @@ import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
 import { AdminAuthService, assertAdminPrincipal } from "../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 const week = new ZodValidationPipe(newsWeekSchema);
 const offset = new ZodValidationPipe(z.coerce.number().int().min(0).max(100000).default(0));
+@AdminRoute()
 @Controller("admin/news-calendar")
 export class NewsCalendarController {
   private readonly config = loadApiConfig();

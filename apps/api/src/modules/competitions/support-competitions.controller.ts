@@ -8,11 +8,13 @@ import {
   type SupportCompetitionQuery,
 } from "./competition.schemas.js";
 import { CompetitionService } from "./competition.service.js";
+import { SupportRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@SupportRoute()
 @Controller("support-agent/competitions")
 export class SupportCompetitionsController {
   constructor(

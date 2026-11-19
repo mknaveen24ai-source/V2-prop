@@ -25,6 +25,7 @@ import {
   type SupportTicketSearch,
   type TransferRequest,
 } from "./support.schemas.js";
+import { SupportRoute } from "../../../platform/security/route-audience.js";
 
 const accountLifecyclePageSchema = z
   .object({
@@ -45,6 +46,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@SupportRoute()
 @Controller("support-agent")
 export class SupportAgentController {
   private readonly config = loadApiConfig();

@@ -16,6 +16,7 @@ import {
   type AccountListFilters,
 } from "./account-operations.schemas.js";
 import { AccountOperationsService } from "./account-operations.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -28,6 +29,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@AdminRoute()
 @Controller("admin/accounts")
 export class AccountOperationsController {
   private readonly config = loadApiConfig();

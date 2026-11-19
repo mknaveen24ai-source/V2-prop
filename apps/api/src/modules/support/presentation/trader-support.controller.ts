@@ -17,6 +17,7 @@ import {
   type OptionalReasonRequest,
   type TraderTicketFilters,
 } from "./support.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -29,6 +30,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller("support")
 export class TraderSupportController {
   private readonly config = loadApiConfig();

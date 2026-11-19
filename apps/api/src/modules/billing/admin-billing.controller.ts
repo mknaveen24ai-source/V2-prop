@@ -16,6 +16,7 @@ import {
 } from "../auth/admin/index.js";
 import { parseCookies, headerValue, type BrowserRequest } from "../auth/shared/index.js";
 import { BillingReadService } from "./billing-read-service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 export const marketScheduleSchema = z
   .object({
@@ -42,6 +43,7 @@ export const marketScheduleSchema = z
     reason: z.string().trim().min(1).max(1000),
   })
   .strict();
+@AdminRoute()
 @Controller("admin/billing")
 export class AdminBillingController {
   private readonly config = loadApiConfig();

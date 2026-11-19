@@ -3,11 +3,13 @@ import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { AdminAuthService } from "../auth/admin/index.js";
 import { parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { AdminSystemHealthService } from "./admin-system-health.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@AdminRoute()
 @Controller("admin/system-health")
 export class AdminSystemHealthController {
   constructor(

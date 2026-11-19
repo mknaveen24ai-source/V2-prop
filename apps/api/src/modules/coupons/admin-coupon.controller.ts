@@ -11,10 +11,12 @@ import { AdminAuthService, assertAdminPrincipal } from "../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { CouponService } from "./coupon-service.js";
 import { couponEstimateSchema, couponListSchema } from "./coupon.schemas.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 const uuid = new ZodValidationPipe(postgresUuidSchema);
 const action = z
   .object({ version: z.string().regex(/^\d+$/), reason: z.string().trim().min(3).max(1000) })
   .strict();
+@AdminRoute()
 @Controller("admin/coupons")
 export class AdminCouponController {
   private readonly config = loadApiConfig();

@@ -23,6 +23,7 @@ import {
   type AdminSecondFactorInput,
 } from "./admin-auth.schemas.js";
 import { AdminAuthService } from "./admin-auth.service.js";
+import { AdminRoute, Public } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -35,6 +36,7 @@ function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, 
   });
 }
 
+@AdminRoute()
 @Controller("admin/auth")
 export class AdminAuthController {
   private readonly config = loadApiConfig();
@@ -83,6 +85,9 @@ export class AdminAuthController {
     clearCsrf(response, this.config.cookies.csrfCookieName, this.config.cookies.secure);
   }
 
+  @Public(
+    "Admin password login: the handler checks the credentials and issues the pre-auth cookie.",
+  )
   @Post("login")
   @AdminAuditExempt(
     "Password step of login: unauthenticated by definition; success and failure are recorded durably in security_events (ADMIN_PASSWORD_VERIFIED / ADMIN_PASSWORD_LOGIN_FAILED).",
@@ -111,6 +116,9 @@ export class AdminAuthController {
     });
   }
 
+  @Public(
+    "Second-factor step of admin login: the handler checks the pre-auth cookie, CSRF and the code.",
+  )
   @Post("verify-2fa")
   @AdminAuditExempt(
     "Second-factor step of login: recorded durably in security_events (ADMIN_TOTP_VERIFIED, ADMIN_RECOVERY_CODE_USED, ADMIN_SECOND_FACTOR_FAILED).",
@@ -129,6 +137,9 @@ export class AdminAuthController {
     return envelope(request, { authenticated: true });
   }
 
+  @Public(
+    "Runs after the admin access session expired: the handler checks the refresh cookie and CSRF.",
+  )
   @Post("refresh")
   @AdminAuditExempt(
     "Routine refresh-token rotation of the caller's own session; reuse is recorded in security_events (ADMIN_REFRESH_REUSE_DETECTED).",

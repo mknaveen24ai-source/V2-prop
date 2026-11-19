@@ -17,6 +17,7 @@ import { assertCsrf } from "../../platform/security/origin-csrf.js";
 import { AdminAuthService, assertAdminPrincipal } from "../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { BoundaryDayReleaseService } from "./boundary-day-release.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -27,6 +28,7 @@ interface HttpRequest extends BrowserRequest {
  * single-use `RISK_BOUNDARY_DAY_RELEASE` reauth proof, a reason and a body idempotency key. The
  * body carries only evidence identifiers and fences (see the contract): never a number.
  */
+@AdminRoute()
 @Controller("admin/accounts")
 export class BoundaryDayReleaseController {
   private readonly config = loadApiConfig();

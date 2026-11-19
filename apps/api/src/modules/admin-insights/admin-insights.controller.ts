@@ -9,11 +9,13 @@ import {
 } from "./admin-analytics.schemas.js";
 import { AdminAnalyticsService } from "./admin-analytics.service.js";
 import { AdminInsightsService } from "./admin-insights.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@AdminRoute()
 @Controller("admin/insights")
 export class AdminInsightsController {
   constructor(

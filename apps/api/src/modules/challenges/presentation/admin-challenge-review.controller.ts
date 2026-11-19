@@ -20,11 +20,13 @@ import {
   type AdminChallengeReviewDecisionInput,
   type AdminChallengeReviewQueueInput,
 } from "./admin-challenge-review.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@AdminRoute()
 @Controller("admin/challenge-reviews")
 export class AdminChallengeReviewController {
   private readonly config = loadApiConfig();

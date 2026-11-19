@@ -13,6 +13,7 @@ import {
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { DrizzleUniversalFundedService } from "../infrastructure/index.js";
+import { AdminRoute, TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -22,6 +23,7 @@ function envelope(request: HttpRequest, data: unknown) {
   return { data, meta: { requestId: request.requestId ?? "unknown" } };
 }
 
+@TraderRoute()
 @Controller("funded")
 export class TraderUniversalFundedController {
   constructor(
@@ -40,6 +42,7 @@ export class TraderUniversalFundedController {
 
 const activateSchema = z.object({ reason: z.string().trim().min(3).max(500) }).strict();
 
+@AdminRoute()
 @Controller("admin/funded")
 export class AdminUniversalFundedController {
   private readonly config = loadApiConfig();

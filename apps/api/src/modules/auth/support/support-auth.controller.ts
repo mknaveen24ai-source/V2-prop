@@ -16,6 +16,7 @@ import {
 } from "../shared/index.js";
 import { supportLoginSchema, type SupportLoginInput } from "./support-auth.schemas.js";
 import { SupportAuthService } from "./support-auth.service.js";
+import { Public, SupportRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -28,6 +29,7 @@ function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, 
   });
 }
 
+@SupportRoute()
 @Controller("support-agent/auth")
 export class SupportAuthController {
   private readonly config = loadApiConfig();
@@ -74,6 +76,9 @@ export class SupportAuthController {
     clearCsrf(response, AUTH_COOKIES.SUPPORT.csrf, this.config.cookies.secure);
   }
 
+  @Public(
+    "Support agent password login: the handler checks the credentials and issues the session.",
+  )
   @Post("login")
   @AdminAuditExempt(
     "Password login of a support agent: unauthenticated by definition; success and failure are recorded durably in security_events (SUPPORT_LOGIN_SUCCEEDED / SUPPORT_LOGIN_FAILED).",
@@ -89,6 +94,9 @@ export class SupportAuthController {
     return envelope(request, { authenticated: true });
   }
 
+  @Public(
+    "Runs after the support access session expired: the handler checks the refresh cookie and CSRF.",
+  )
   @Post("refresh")
   @AdminAuditExempt(
     "Routine refresh-token rotation of the caller's own session; reuse is recorded in security_events (SUPPORT_REFRESH_REUSE_DETECTED).",

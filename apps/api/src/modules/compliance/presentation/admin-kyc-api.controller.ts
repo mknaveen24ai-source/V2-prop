@@ -20,11 +20,13 @@ import {
   type RecordKycScreeningRequest,
   type StartKycReviewRequest,
 } from "./kyc-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@AdminRoute()
 @Controller("admin/kyc")
 export class AdminKycApiController {
   private readonly config = loadApiConfig();

@@ -33,6 +33,7 @@ import {
   toPublishResult,
 } from "../admin-subscription-price-publisher.js";
 import { SubscriptionPriceService } from "../subscription-price-service.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -59,6 +60,7 @@ const envelope = (request: HttpRequest, data: unknown, replayed = false) => ({
 });
 
 /** Staged Admin price catalog (PRODUCTS_READ / PRODUCTS_MANAGE + `SUBSCRIPTION_PRICE_PUBLISH`). */
+@AdminRoute()
 @Controller("admin/billing/prices")
 export class AdminSubscriptionPriceController {
   private readonly config = loadApiConfig();

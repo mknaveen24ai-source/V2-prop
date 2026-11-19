@@ -7,6 +7,7 @@ import { headerValue, parseCookies, type BrowserRequest } from "../../auth/share
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { UserApiService } from "../application/user-api.service.js";
 import { updateProfileSchema, type UpdateProfileRequest } from "./user-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -19,6 +20,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller("me")
 export class TraderUserController {
   private readonly config = loadApiConfig();

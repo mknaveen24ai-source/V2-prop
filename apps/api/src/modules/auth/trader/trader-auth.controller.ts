@@ -24,6 +24,7 @@ import {
   type ResetPasswordInput,
 } from "./trader-auth.schemas.js";
 import { TraderAuthService, normalizeEmail } from "./trader-auth.service.js";
+import { Public, TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -36,6 +37,7 @@ function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, 
   });
 }
 
+@TraderRoute()
 @Controller("auth")
 export class TraderAuthController {
   private readonly config = loadApiConfig();
@@ -82,6 +84,7 @@ export class TraderAuthController {
     clearCsrf(response, this.config.cookies.csrfCookieName, this.config.cookies.secure);
   }
 
+  @Public("Visitors create a trader account here; no session exists yet.")
   @Post("register")
   async register(
     @Body(new ZodValidationPipe(registerSchema)) input: RegisterInput,
@@ -97,6 +100,7 @@ export class TraderAuthController {
     );
   }
 
+  @Public("The emailed one-time verification token proves the request; no session exists yet.")
   @Post("verify-email")
   async verifyEmail(
     @Body(new ZodValidationPipe(tokenSchema)) input: { token: string },
@@ -106,6 +110,7 @@ export class TraderAuthController {
     return envelope(request, await this.auth.verifyEmail(input.token));
   }
 
+  @Public("A trader whose email is not verified asks for a new link; no session exists yet.")
   @Post("resend-verification")
   async resendVerification(
     @Body(new ZodValidationPipe(emailSchema)) input: { email: string },
@@ -119,6 +124,7 @@ export class TraderAuthController {
     return envelope(request, await this.auth.resendVerification(input.email));
   }
 
+  @Public("Trader password login: the handler checks the credentials and issues the session.")
   @Post("login")
   async login(
     @Body(new ZodValidationPipe(loginSchema)) input: LoginInput,
@@ -134,6 +140,9 @@ export class TraderAuthController {
     return envelope(request, { authenticated: true });
   }
 
+  @Public(
+    "Runs after the trader access session expired: the handler checks the refresh cookie and CSRF.",
+  )
   @Post("refresh")
   async refresh(
     @Req() request: HttpRequest,
@@ -167,6 +176,7 @@ export class TraderAuthController {
     return envelope(request, { loggedOut: true });
   }
 
+  @Public("A trader who cannot log in asks for a password reset email; no session exists.")
   @Post("forgot-password")
   async forgotPassword(
     @Body(new ZodValidationPipe(emailSchema)) input: { email: string },
@@ -176,6 +186,7 @@ export class TraderAuthController {
     return envelope(request, await this.auth.forgotPassword(input.email));
   }
 
+  @Public("The emailed one-time reset token proves the request; no session exists.")
   @Post("reset-password")
   async resetPassword(
     @Body(new ZodValidationPipe(resetPasswordSchema)) input: ResetPasswordInput,

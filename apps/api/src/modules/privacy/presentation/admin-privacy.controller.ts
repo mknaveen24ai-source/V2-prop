@@ -20,6 +20,7 @@ import {
   type ErasureListQuery,
   type ReviewErasure,
 } from "./privacy-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -36,6 +37,7 @@ const uuid = new ZodValidationPipe(z.string().uuid());
  * approving, rejecting and executing an erasure need PRIVACY_MANAGE and are audited. Admins see
  * export status and counters, never the export files.
  */
+@AdminRoute()
 @Controller("admin/privacy")
 export class AdminPrivacyController {
   private readonly config = loadApiConfig();

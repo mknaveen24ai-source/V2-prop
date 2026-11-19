@@ -5,6 +5,8 @@ import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { TraderAuthService } from "../auth/trader/index.js";
 import { BillingReadService } from "./billing-read-service.js";
+import { TraderRoute } from "../../platform/security/route-audience.js";
+@TraderRoute()
 @Controller("billing")
 export class BillingViewsController {
   constructor(

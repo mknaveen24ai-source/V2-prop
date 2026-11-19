@@ -4,10 +4,12 @@ import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AccountLifecycleService } from "./account-lifecycle-service.js";
+import { InternalRoute } from "../../platform/security/route-audience.js";
 
 const sweepBodySchema = z.object({ limit: z.number().int().min(1).max(100).default(50) }).strict();
 
 /** Staged for Phase 9; the Worker calls this with the internal service secret. */
+@InternalRoute()
 @Controller("internal/account-lifecycle")
 export class InternalAccountLifecycleController {
   private readonly config = loadApiConfig();

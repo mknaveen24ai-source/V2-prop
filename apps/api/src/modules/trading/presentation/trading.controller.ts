@@ -34,6 +34,7 @@ import {
   type PlaceOrderRequest,
   type ClosePositionRequest,
 } from "./trading.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -46,6 +47,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller("trading")
 export class TradingController {
   private readonly config = loadApiConfig();

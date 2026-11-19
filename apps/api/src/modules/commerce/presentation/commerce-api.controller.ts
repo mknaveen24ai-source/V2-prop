@@ -18,6 +18,7 @@ import {
   type CreateChallengeOrderRequest,
 } from "./commerce-api.schemas.js";
 import { postgresUuidSchema } from "./postgres-uuid.schema.js";
+import { Public, TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -30,6 +31,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller()
 export class CommerceApiController {
   private readonly config = loadApiConfig();
@@ -55,11 +57,13 @@ export class CommerceApiController {
     });
   }
 
+  @Public("Visitors browse the challenge product catalog before they sign up.")
   @Get("challenge-products")
   async products(@Req() request: HttpRequest) {
     return envelope(request, await this.commerce.listProducts());
   }
 
+  @Public("Visitors browse the challenge product catalog before they sign up.")
   @Get("challenge-products/:id")
   async product(
     @Param("id", new ZodValidationPipe(postgresUuidSchema)) id: string,

@@ -18,6 +18,7 @@ import {
   type RiskFlagReviewInput,
 } from "./risk-flags.schemas.js";
 import { RiskFlagsService } from "./risk-flags.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -33,6 +34,7 @@ function envelope(request: HttpRequest, data: unknown) {
 /** F-01/F-02 fraud risk flags. Reads need RISK_FLAGS_READ; a review needs RISK_FLAGS_REVIEW and
  * CSRF, is audited with the operator's reason, and either releases the payout hold (CLEAR) or
  * keeps it (CONFIRM). A reviewed flag is final. */
+@AdminRoute()
 @Controller("admin/risk-flags")
 export class RiskFlagsController {
   private readonly config = loadApiConfig();
@@ -98,6 +100,7 @@ export class RiskFlagsController {
 }
 
 /** The payout approval screen: the open flags that currently hold this payout's user. */
+@AdminRoute()
 @Controller("admin/payouts")
 export class PayoutRiskFlagsController {
   constructor(

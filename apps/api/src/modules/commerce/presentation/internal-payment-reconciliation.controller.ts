@@ -9,6 +9,7 @@ import {
   type PaymentInboxCounts,
   type PaymentReconciliationCounts,
 } from "../application/index.js";
+import { InternalRoute } from "../../../platform/security/route-audience.js";
 
 /**
  * Response of `POST /internal/payments/reconcile` (frozen DTO, NP-U3): the three legacy top-level
@@ -19,6 +20,7 @@ export interface PaymentReconcileResult extends PaymentReconciliationCounts {
   readonly couponsRecovered: boolean;
 }
 
+@InternalRoute()
 @Controller("internal/payments")
 export class InternalPaymentReconciliationController {
   private readonly config = loadApiConfig();

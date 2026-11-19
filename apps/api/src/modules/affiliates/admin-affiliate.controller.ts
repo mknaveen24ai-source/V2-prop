@@ -25,7 +25,9 @@ import {
   type WithdrawalDecisionInput,
   type WithdrawalListInput,
 } from "./affiliate.schemas.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
+@AdminRoute()
 @Controller("admin")
 export class AdminAffiliateController extends AdminAffiliateGuardedController {
   constructor(

@@ -4,6 +4,7 @@ import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { CompetitionFreeChallengeService } from "./competition-free-challenge.service.js";
+import { InternalRoute } from "../../platform/security/route-audience.js";
 
 function authenticationError(): Error & { code: string } {
   const error = new Error("Internal service authentication failed") as Error & { code: string };
@@ -11,6 +12,7 @@ function authenticationError(): Error & { code: string } {
   return error;
 }
 
+@InternalRoute()
 @Controller("internal/competitions")
 export class InternalCompetitionRewardsController {
   private readonly config = loadApiConfig();

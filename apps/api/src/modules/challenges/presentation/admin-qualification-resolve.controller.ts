@@ -13,6 +13,7 @@ import { assertCsrf } from "../../../platform/security/origin-csrf.js";
 import { AdminAuthService, assertAdminPrincipal } from "../../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { QualificationResolveService } from "../infrastructure/qualification-resolve.service.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -24,6 +25,7 @@ interface HttpRequest extends BrowserRequest {
  * header equal to the body key. Re-runs the Phase 6 proof; no money, target, risk or liquidation
  * fact is editable and no approval, advance or Funded grant follows.
  */
+@AdminRoute()
 @Controller("admin/challenge-reviews")
 export class AdminQualificationResolveController {
   private readonly config = loadApiConfig();

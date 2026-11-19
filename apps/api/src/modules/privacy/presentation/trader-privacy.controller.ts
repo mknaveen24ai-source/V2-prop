@@ -13,6 +13,7 @@ import {
   type RequestErasure,
   type RequestExport,
 } from "./privacy-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -27,6 +28,7 @@ function envelope(request: HttpRequest, data: unknown) {
  * a re-acceptance of the legal documents is pending (the policy guard allowlists it), so a trader
  * can always export or ask for erasure.
  */
+@TraderRoute()
 @Controller("privacy")
 export class TraderPrivacyController {
   private readonly config = loadApiConfig();

@@ -17,6 +17,7 @@ import {
   type AdminUserFilters,
   type AdminUserSearch,
 } from "./user-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -29,6 +30,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@AdminRoute()
 @Controller("admin/users")
 export class AdminUsersController {
   private readonly config = loadApiConfig();

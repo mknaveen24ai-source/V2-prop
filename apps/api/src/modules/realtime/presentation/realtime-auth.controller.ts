@@ -8,6 +8,7 @@ import { assertCsrf } from "../../../platform/security/origin-csrf.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { RealtimeTicketService } from "../application/realtime-ticket.service.js";
+import { InternalRoute, TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -26,6 +27,7 @@ function internalAuthenticationError(): Error & { code: string } {
   return error;
 }
 
+@TraderRoute()
 @Controller("realtime")
 export class RealtimeAuthController {
   private readonly config = loadApiConfig();
@@ -54,6 +56,7 @@ export class RealtimeAuthController {
   }
 }
 
+@InternalRoute()
 @Controller("internal/realtime/tickets")
 export class InternalRealtimeTicketController {
   private readonly config = loadApiConfig();

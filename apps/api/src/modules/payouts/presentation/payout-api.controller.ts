@@ -33,6 +33,7 @@ import {
   type RequestCompetitionPrizePayout,
   type RequestUniversalPayout,
 } from "./payout-api.schemas.js";
+import { AdminRoute, TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -49,6 +50,7 @@ function assertIdempotencyKey(value: string | undefined): string {
   return value;
 }
 
+@TraderRoute()
 @Controller("payouts")
 export class TraderPayoutApiController {
   private readonly config = loadApiConfig();
@@ -158,6 +160,7 @@ export class TraderPayoutApiController {
   }
 }
 
+@AdminRoute()
 @Controller("admin/payouts")
 export class AdminPayoutApiController {
   private readonly config = loadApiConfig();

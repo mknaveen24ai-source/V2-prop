@@ -6,6 +6,7 @@ import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { ChallengeReadUseCases } from "../application/index.js";
 import { challengeFiltersSchema, type ChallengeFilters } from "./challenge-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -18,6 +19,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller()
 export class ChallengeApiController {
   constructor(

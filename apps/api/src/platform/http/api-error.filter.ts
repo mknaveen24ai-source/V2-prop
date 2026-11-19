@@ -101,6 +101,7 @@ function isKnownPublicCode(code: string): boolean {
     code === "STATE_CONFLICT" ||
     code === "INVALID_PROTECTION" ||
     code === "INVALID_CREDENTIALS" ||
+    code === "ROUTE_AUDIENCE_UNDECLARED" || // A-01: keeps its 403 instead of a 500
     PUBLIC_ROLLING_CODES.has(code) ||
     PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
   );

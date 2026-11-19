@@ -11,6 +11,7 @@ import {
   ReceivePaymentIpnUseCase,
 } from "../application/receive-payment-ipn.js";
 import { CommerceDomainError } from "../domain/commerce-domain.js";
+import { Public } from "../../../platform/security/route-audience.js";
 
 interface RawCallbackRequest {
   readonly rawBody?: Buffer;
@@ -47,6 +48,9 @@ function signatureValues(request: RawCallbackRequest): string | string[] | undef
  * 200. Nothing is processed inline (three second budget): the scheduler drains the inbox. A
  * database failure answers 503 so the provider retries; a bad signature answers 401.
  */
+@Public(
+  "NOWPayments calls this webhook without a session; the handler verifies the HMAC-SHA512 signature.",
+)
 @Controller("webhooks/payments")
 export class NowPaymentsIpnController {
   constructor(

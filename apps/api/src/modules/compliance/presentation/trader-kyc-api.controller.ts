@@ -8,11 +8,13 @@ import { headerValue, parseCookies, type BrowserRequest } from "../../auth/share
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { DrizzleKycService } from "../infrastructure/index.js";
 import { submitKycSchema, type SubmitKycRequest } from "./kyc-api.schemas.js";
+import { TraderRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
+@TraderRoute()
 @Controller("kyc")
 export class TraderKycApiController {
   private readonly config = loadApiConfig();

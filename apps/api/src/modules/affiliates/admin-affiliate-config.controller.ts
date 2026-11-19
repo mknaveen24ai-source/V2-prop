@@ -73,6 +73,7 @@ import {
   type DraftReferenceInput,
   type PricingPreviewQuery,
 } from "./affiliate.schemas.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 const LEDGER_QUERY = adminAffiliateLedgerQuerySchema.refine(
   (query) => query.cursor === undefined || decodeLedgerCursor(query.cursor) !== null,
@@ -87,6 +88,7 @@ function discountFieldsOf(fields: DiscountDraftInput["fields"]): DiscountFields 
   return out;
 }
 
+@AdminRoute()
 @Controller("admin")
 export class AdminAffiliateConfigController extends AdminAffiliateGuardedController {
   constructor(

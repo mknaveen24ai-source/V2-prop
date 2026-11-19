@@ -19,6 +19,7 @@ import {
   type RiskHoldResolutionInput,
 } from "./risk-holds.schemas.js";
 import { RiskHoldsService } from "./risk-holds.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -34,6 +35,7 @@ function envelope(request: HttpRequest, data: unknown) {
 /** Authorized backend review of shared account risk holds. Reads need RISK_HOLDS_READ. A
  * disposition needs RISK_HOLDS_RESOLVE, CSRF and a single-use RISK_HOLD_RESOLUTION
  * re-authentication proof; dismissing a hold (NO_CLAIM) additionally needs a Super Admin. */
+@AdminRoute()
 @Controller("admin/risk-holds")
 export class RiskHoldsController {
   private readonly config = loadApiConfig();

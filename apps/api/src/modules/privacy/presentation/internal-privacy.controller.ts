@@ -2,8 +2,10 @@ import { Controller, Header, Headers, HttpCode, Post } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { PrivacyService } from "../infrastructure/privacy.service.js";
+import { InternalRoute } from "../../../platform/security/route-audience.js";
 
 /** L-02: the Worker's trigger for export building, expiry and KYC retention (service-to-service only). */
+@InternalRoute()
 @Controller("internal/privacy")
 export class InternalPrivacyController {
   private readonly config = loadApiConfig();

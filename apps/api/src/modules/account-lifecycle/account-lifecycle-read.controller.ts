@@ -7,6 +7,7 @@ import { AdminAuthService, assertAdminPrincipal } from "../auth/admin/index.js";
 import { TraderAuthService } from "../auth/trader/index.js";
 import { publicTradingAccountIdSchema } from "../trading/presentation/trading.schemas.js";
 import { AccountLifecycleReadService } from "./account-lifecycle-read.service.js";
+import { AdminRoute, TraderRoute } from "../../platform/security/route-audience.js";
 
 const batchQuerySchema = z
   .object({
@@ -24,6 +25,7 @@ const envelope = (request: Request, data: unknown) => ({
   meta: { requestId: request.requestId ?? "unknown" },
 });
 
+@TraderRoute()
 @Controller("trading")
 export class TraderAccountLifecycleReadController {
   constructor(
@@ -57,6 +59,7 @@ export class TraderAccountLifecycleReadController {
   }
 }
 
+@AdminRoute()
 @Controller("admin/accounts")
 export class AdminAccountLifecycleReadController {
   constructor(

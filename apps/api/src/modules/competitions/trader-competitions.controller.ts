@@ -14,6 +14,7 @@ import {
   type LeaderboardQuery,
 } from "./competition.schemas.js";
 import { CompetitionService } from "./competition.service.js";
+import { TraderRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -35,6 +36,7 @@ function idempotencyKey(value: string | undefined): string {
   return value.trim();
 }
 
+@TraderRoute()
 @Controller("competitions")
 export class TraderCompetitionsController {
   private readonly config = loadApiConfig();

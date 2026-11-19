@@ -8,6 +8,7 @@ import {
   type AdminAuditEventFilters,
 } from "./admin-audit-events.schemas.js";
 import { AdminAuditEventsService } from "./admin-audit-events.service.js";
+import { AdminRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -15,6 +16,7 @@ interface HttpRequest extends BrowserRequest {
 
 /** Read-only administrative audit trail. Requires the AUDIT_READ permission; there is no write,
  * edit or delete surface, and the table itself refuses UPDATE, DELETE and TRUNCATE. */
+@AdminRoute()
 @Controller("admin/audit-events")
 export class AdminAuditEventsController {
   constructor(

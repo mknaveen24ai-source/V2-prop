@@ -23,6 +23,7 @@ import {
   ownWithdrawalSchema,
   type OwnWithdrawalInput,
 } from "./affiliate.schemas.js";
+import { TraderRoute } from "../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -35,6 +36,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@TraderRoute()
 @Controller("affiliate")
 export class AffiliateWithdrawalController {
   private readonly config = loadApiConfig();

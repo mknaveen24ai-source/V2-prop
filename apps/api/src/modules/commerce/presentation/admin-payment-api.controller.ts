@@ -23,6 +23,7 @@ import {
   type AdminPaymentReasonRequest,
   type ManualInventoryFulfillmentRequest,
 } from "./admin-payment-api.schemas.js";
+import { AdminRoute } from "../../../platform/security/route-audience.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -35,6 +36,7 @@ function envelope(request: HttpRequest, data: unknown) {
   });
 }
 
+@AdminRoute()
 @Controller("admin/payments")
 export class AdminPaymentApiController {
   private readonly config = loadApiConfig();

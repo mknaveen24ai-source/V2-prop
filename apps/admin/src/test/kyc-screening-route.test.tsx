@@ -42,7 +42,11 @@ function submission(overrides: Record<string, unknown> = {}) {
 }
 function detail(
   status: string,
-  extra: { submissions?: unknown[]; screeningAttestations?: unknown[] } = {},
+  extra: {
+    submissions?: unknown[];
+    screeningAttestations?: unknown[];
+    screeningState?: unknown;
+  } = {},
 ) {
   return {
     caseId,
@@ -52,6 +56,7 @@ function detail(
     submissions: extra.submissions ?? [submission()],
     screeningAttestations: extra.screeningAttestations ?? [],
     reviews: [],
+    ...(extra.screeningState === undefined ? {} : { screeningState: extra.screeningState }),
   };
 }
 function install(body: unknown) {
@@ -287,5 +292,195 @@ describe("KYC sanctions and PEP attestation (D-17, D-42)", () => {
     expect(requestBody(call!.init)).toEqual({
       screening: { outcome: "NO_MATCH", listsChecked: ["SANCTIONS_EU", "PEP"], reasonCodes: [] },
     });
+  });
+});
+
+describe("KYC matches in force (F-04B)", () => {
+  const otherCase = "abcdef12-0000-4000-8000-000000000099";
+  const adminId = "00000000-0000-4000-8000-000000000001";
+  const submissionId = "00000000-0000-4000-8000-000000000032";
+  const matchHere = "00000000-0000-4000-8000-0000000000a1";
+  const matchElsewhere = "00000000-0000-4000-8000-0000000000a2";
+  const cleared = "00000000-0000-4000-8000-0000000000a3";
+  const CONFIRM =
+    "I screened this applicant against the lists ticked above and the outcome is recorded accurately. Do not type names or other personal data here.";
+  function entry(id: string, outcome: string, entryCase: string, inForce: boolean) {
+    return {
+      id,
+      submissionId,
+      adminId,
+      outcome,
+      listsChecked: ["PEP"],
+      reasonCodes: [],
+      attestedAt: timestamp,
+      caseId: entryCase,
+      inForce,
+    };
+  }
+  const inForceDetail = (state: Record<string, unknown> = {}) =>
+    detail("APPROVED", {
+      screeningAttestations: [
+        entry(matchHere, "SANCTIONS_MATCH", caseId, true),
+        entry(matchElsewhere, "PEP_MATCH", otherCase, true),
+        entry(cleared, "POSSIBLE_MATCH", caseId, false),
+      ],
+      screeningState: {
+        state: "MATCH",
+        clearable: true,
+        matchIdsInForce: [matchHere, matchElsewhere],
+        ...state,
+      },
+    });
+  const screeningCall = (calls: ReturnType<typeof install>["calls"]) =>
+    calls.find(({ url }) => url.pathname.endsWith(`/kyc/${caseId}/screening`));
+  async function openInForce() {
+    const handle = install(inForceDetail());
+    open(`/kyc/${caseId}`);
+    const form = await screen.findByRole("form", { name: "Record screening result" });
+    return { ...handle, form };
+  }
+  function fillClearance(form: HTMLElement, ...boxes: HTMLElement[]) {
+    for (const label of ["Sanctions: EU", "PEP list", "False positive cleared"])
+      fireEvent.click(within(form).getByLabelText(label));
+    fireEvent.click(within(form).getByLabelText(CONFIRM));
+    fireEvent.change(within(form).getByLabelText("Screening outcome"), {
+      target: { value: "NO_MATCH" },
+    });
+    for (const box of boxes) fireEvent.click(box);
+  }
+
+  it("labels each match In force or Cleared and links a match from another case", async () => {
+    install(inForceDetail());
+    open(`/kyc/${caseId}`);
+    await screen.findByRole("form", { name: "Record screening result" });
+    expect(screen.getAllByText("In force")).toHaveLength(2);
+    expect(screen.getAllByText("Cleared")).toHaveLength(1);
+    const link = screen.getByRole("link", { name: "Case abcdef12" });
+    expect(link).toHaveAttribute("href", `/kyc/${otherCase}`);
+    expect(screen.getAllByText("This case").length).toBeGreaterThan(0);
+  });
+
+  it("lists the matches in force as checkboxes and sends the ticked ids", async () => {
+    const { calls, form } = await openInForce();
+    const group = within(form).getByRole("group", { name: "Matches in force" });
+    const boxes = within(group).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(2);
+    fillClearance(form, ...boxes);
+    fireEvent.click(within(form).getByRole("button", { name: "Record screening result" }));
+    await waitFor(() => expect(screeningCall(calls)).toBeDefined());
+    expect(requestBody(screeningCall(calls)!.init)).toEqual({
+      screening: {
+        outcome: "NO_MATCH",
+        listsChecked: ["SANCTIONS_EU", "PEP"],
+        reasonCodes: ["FALSE_POSITIVE_CLEARED"],
+        reviewedMatchIds: [matchHere, matchElsewhere],
+      },
+    });
+  });
+
+  it("will not send a clearance with a match in force left unticked", async () => {
+    const { calls, form } = await openInForce();
+    const group = within(form).getByRole("group", { name: "Matches in force" });
+    fillClearance(form, within(group).getAllByRole("checkbox")[0]!);
+    fireEvent.click(within(form).getByRole("button", { name: "Record screening result" }));
+    expect(
+      await within(form).findByText("Tick every match in force that you reviewed."),
+    ).toBeInTheDocument();
+    expect(screeningCall(calls)).toBeUndefined();
+  });
+
+  it("will not send a plain no-match while a match is in force", async () => {
+    const { calls, form } = await openInForce();
+    for (const label of ["Sanctions: EU", "PEP list"])
+      fireEvent.click(within(form).getByLabelText(label));
+    fireEvent.click(within(form).getByLabelText(CONFIRM));
+    fireEvent.change(within(form).getByLabelText("Screening outcome"), {
+      target: { value: "NO_MATCH" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Record screening result" }));
+    expect(
+      await within(form).findByText(/A match is in force for this person/),
+    ).toBeInTheDocument();
+    expect(screeningCall(calls)).toBeUndefined();
+  });
+
+  it("shows a warning instead of the checklist for a confirmed hit", async () => {
+    install(inForceDetail({ clearable: false }));
+    open(`/kyc/${caseId}`);
+    const form = await screen.findByRole("form", { name: "Record screening result" });
+    expect(
+      within(form).getByText("A confirmed hit is on file for this person. It cannot be cleared."),
+    ).toBeInTheDocument();
+    expect(within(form).queryByRole("group", { name: "Matches in force" })).not.toBeInTheDocument();
+  });
+
+  it("shows no checklist when nothing is in force", async () => {
+    install(
+      detail("APPROVED", {
+        screeningState: { state: "CLEAR", clearable: true, matchIdsInForce: [] },
+      }),
+    );
+    open(`/kyc/${caseId}`);
+    await screen.findByRole("form", { name: "Record screening result" });
+    expect(screen.queryByRole("group", { name: "Matches in force" })).not.toBeInTheDocument();
+  });
+
+  it("reloads the case when the server refuses a clearance that missed a match", async () => {
+    let loads = 0;
+    const { calls } = installFetch((url) => {
+      if (url.pathname.endsWith("/auth/sessions")) return ok([adminSession]);
+      if (url.pathname.endsWith(`/kyc/${caseId}`)) {
+        loads += 1;
+        return ok(inForceDetail());
+      }
+      if (url.pathname.endsWith(`/kyc/${caseId}/screening`))
+        return fail(
+          403,
+          "SANCTIONS_CLEARANCE_REVIEW_MISMATCH",
+          "Another sanctions or PEP match is in force for this person that this clearance did not review. Reload the case, review every match in force and record the clearance again.",
+        );
+      return fail(404, "NOT_FOUND", "Not found");
+    });
+    open(`/kyc/${caseId}`);
+    const form = await screen.findByRole("form", { name: "Record screening result" });
+    const group = within(form).getByRole("group", { name: "Matches in force" });
+    fillClearance(form, ...within(group).getAllByRole("checkbox"));
+    fireEvent.click(within(form).getByRole("button", { name: "Record screening result" }));
+    expect(await screen.findByText(/Action not confirmed: Another sanctions/)).toBeInTheDocument();
+    await waitFor(() => expect(loads).toBe(2));
+    expect(screeningCall(calls)).toBeDefined();
+  });
+
+  it("explains a refused clearance that gave no reason", async () => {
+    installFetch((url) => {
+      if (url.pathname.endsWith("/auth/sessions")) return ok([adminSession]);
+      if (url.pathname.endsWith(`/kyc/${caseId}`)) return ok(detail("UNDER_REVIEW"));
+      if (url.pathname.endsWith(`/kyc/${caseId}/decision`))
+        return fail(403, "SANCTIONS_CLEARANCE_REASON_REQUIRED", "raw server text");
+      return fail(404, "NOT_FOUND", "Not found");
+    });
+    open(`/kyc/${caseId}`);
+    await fillDecision("APPROVE");
+    tick("Sanctions: OFAC", "PEP list", CONFIRM);
+    fireEvent.change(screen.getByLabelText("Screening outcome"), { target: { value: "NO_MATCH" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit decision" }));
+    expect(
+      await screen.findByText(/Tick False positive cleared and every match you reviewed/),
+    ).toBeInTheDocument();
+  });
+
+  it("corrects the two lines of old copy", async () => {
+    install(detail("APPROVED"));
+    open(`/kyc/${caseId}`);
+    await screen.findByRole("form", { name: "Record screening result" });
+    expect(
+      screen.getByText(
+        /A match blocks payouts and new Funded accounts for this person until it is cleared\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A match stays in force until it is cleared as a false positive\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/replaces the earlier one/)).not.toBeInTheDocument();
   });
 });

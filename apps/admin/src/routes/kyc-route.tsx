@@ -15,6 +15,7 @@ import {
   ScreeningFields,
   ScreeningHistory,
   readScreening,
+  MATCH_IN_FORCE_PROBLEM,
 } from "../components/kyc-screening";
 import { DateValue, FactGrid, Notice, ResourcePanel, Status } from "../components/ui";
 import { errorMessage, useResource } from "../hooks/use-resource";
@@ -28,6 +29,14 @@ import {
   startKycReview,
   type KycScreening,
 } from "../lib/operations-api";
+import { AdminApiError } from "../lib/api-client";
+
+/** Server refusals about a clearance get a plain reason; every other error keeps its own text. */
+function mutationMessage(error: unknown): string {
+  if (error instanceof AdminApiError && error.code === "SANCTIONS_CLEARANCE_REASON_REQUIRED")
+    return MATCH_IN_FORCE_PROBLEM;
+  return errorMessage(error);
+}
 
 export function KycQueueRoute() {
   const resource = useResource(useCallback(kycQueue, []));
@@ -115,7 +124,7 @@ export function KycDetailRoute() {
       await operation();
       setNotice("Case change confirmed. Refreshing review evidence.");
     } catch (error) {
-      setNotice(`Action not confirmed: ${errorMessage(error)} Refresh before retrying.`);
+      setNotice(`Action not confirmed: ${mutationMessage(error)} Refresh before retrying.`);
     } finally {
       resource.reload();
       setPending(false);
@@ -142,7 +151,7 @@ export function KycDetailRoute() {
       setDecisionProblem("This submission fails the country or age check and cannot be approved.");
       return;
     }
-    const { screening, problem } = readScreening(values, action);
+    const { screening, problem } = readScreening(values, action, detail.screeningState);
     setDecisionProblem(problem);
     if (problem !== null) return;
     void mutate(() =>
@@ -290,6 +299,9 @@ export function KycDetailRoute() {
                     <ScreeningFields
                       legend="Sanctions and PEP screening"
                       hint="Required to approve (D-42): screen the applicant manually and record the result. Optional when rejecting, to record a match."
+                      caseId={detail.caseId}
+                      attestations={detail.screeningAttestations}
+                      screeningState={detail.screeningState}
                     />
                     {decisionProblem && (
                       <Notice title="Decision not submitted" variant="destructive">
@@ -312,14 +324,23 @@ export function KycDetailRoute() {
               <CardHeader>
                 <CardTitle>Sanctions and PEP screening</CardTitle>
                 <CardDescription>
-                  Recorded results, newest first. Payout release needs the latest result to be no
-                  match.
+                  Results from all of this person's cases, newest first. A match stays in force
+                  until it is cleared as a false positive.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <ScreeningHistory attestations={detail.screeningAttestations} />
+                <ScreeningHistory
+                  attestations={detail.screeningAttestations}
+                  caseId={detail.caseId}
+                />
                 {detail.status === "APPROVED" && (
-                  <RecordScreeningForm pending={pending} onRecord={recordScreening} />
+                  <RecordScreeningForm
+                    pending={pending}
+                    onRecord={recordScreening}
+                    caseId={detail.caseId}
+                    attestations={detail.screeningAttestations}
+                    screeningState={detail.screeningState}
+                  />
                 )}
               </CardContent>
             </Card>

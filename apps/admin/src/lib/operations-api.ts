@@ -186,7 +186,17 @@ export interface KycCase {
     listsChecked: string[];
     reasonCodes: string[];
     attestedAt: string;
+    /** F-04B: the case that recorded the result; absent until the API returns it. */
+    caseId?: string;
+    /** F-04B: whether this match still blocks the person; absent until the API returns it. */
+    inForce?: boolean;
   }[];
+  /** F-04B: the person's effective screening state, computed by the server. */
+  screeningState?: {
+    state: string;
+    clearable: boolean;
+    matchIdsInForce: string[];
+  };
   reviews: {
     id: string;
     decision: string;
@@ -248,8 +258,24 @@ export async function kycDetail(caseId: string, signal?: AbortSignal): Promise<K
         listsChecked: list(attestation["listsChecked"], text),
         reasonCodes: list(attestation["reasonCodes"], text),
         attestedAt: text(attestation["attestedAt"]),
+        ...(attestation["caseId"] === undefined ? {} : { caseId: text(attestation["caseId"]) }),
+        ...(attestation["inForce"] === undefined
+          ? {}
+          : { inForce: boolean(attestation["inForce"]) }),
       };
     }),
+    ...(row["screeningState"] === undefined
+      ? {}
+      : {
+          screeningState: (() => {
+            const state = object(row["screeningState"]);
+            return {
+              state: text(state["state"]),
+              clearable: boolean(state["clearable"]),
+              matchIdsInForce: list(state["matchIdsInForce"], text),
+            };
+          })(),
+        }),
     reviews: list(row["reviews"], (item) => {
       const review = object(item);
       return {
@@ -294,6 +320,8 @@ export interface KycScreening {
   outcome: (typeof KYC_SCREENING_OUTCOMES)[number];
   listsChecked: (typeof KYC_SCREENING_LISTS)[number][];
   reasonCodes: (typeof KYC_SCREENING_REASON_CODES)[number][];
+  /** F-04B: every match in force the reviewer looked at; only with a false-positive clearance. */
+  reviewedMatchIds?: string[];
 }
 export async function decideKyc(
   caseId: string,

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
 import { DateValue, Notice } from "./ui";
@@ -34,6 +35,9 @@ const REASON_LABELS: Record<(typeof KYC_SCREENING_REASON_CODES)[number], string>
   ESCALATED_FOR_REVIEW: "Escalated for compliance review",
   CONFIRMED_HIT: "Confirmed hit",
 };
+
+export const MATCH_IN_FORCE_PROBLEM =
+  "A match is in force for this person. Tick False positive cleared and every match you reviewed, or record a match outcome.";
 
 const isOutcome = (value: string): value is KycScreening["outcome"] =>
   (KYC_SCREENING_OUTCOMES as readonly string[]).includes(value);
@@ -71,20 +75,45 @@ export function ComplianceFlags({ submission }: { submission: Submission }) {
   );
 }
 
-/** The recorded sanctions/PEP results of a case, newest first. Codes only. */
+/** "This case" or a link to the other case that recorded a result (F-04B). */
+function CaseReference({
+  entryCaseId,
+  currentCaseId,
+}: {
+  entryCaseId: string;
+  currentCaseId: string;
+}) {
+  if (entryCaseId === currentCaseId) return <span>This case</span>;
+  return (
+    <Link to={`/kyc/${entryCaseId}`} className="underline">
+      Case {entryCaseId.slice(0, 8)}
+    </Link>
+  );
+}
+
+/** The recorded sanctions/PEP results of this person, newest first. Codes only. */
 export function ScreeningHistory({
   attestations,
+  caseId,
 }: {
   attestations: KycCase["screeningAttestations"];
+  caseId: string;
 }) {
   return (
     <div className="space-y-3">
       {attestations.map((entry) => (
         <div key={entry.id} className="rounded-md border border-border p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Badge variant={entry.outcome === "NO_MATCH" ? "success" : "danger"}>
-              {entry.outcome.replaceAll("_", " ")}
-            </Badge>
+            <span className="flex flex-wrap items-center gap-2">
+              <Badge variant={entry.outcome === "NO_MATCH" ? "success" : "danger"}>
+                {entry.outcome.replaceAll("_", " ")}
+              </Badge>
+              {entry.outcome !== "NO_MATCH" && entry.inForce !== undefined && (
+                <Badge variant={entry.inForce ? "danger" : "secondary"}>
+                  {entry.inForce ? "In force" : "Cleared"}
+                </Badge>
+              )}
+            </span>
             <DateValue value={entry.attestedAt} />
           </div>
           <p className="mt-2">
@@ -97,6 +126,12 @@ export function ScreeningHistory({
           )}
           <p className="mt-1 font-mono text-xs text-muted-foreground">
             Recorded by {entry.adminId}
+            {entry.caseId !== undefined && (
+              <>
+                {" · "}
+                <CaseReference entryCaseId={entry.caseId} currentCaseId={caseId} />
+              </>
+            )}
           </p>
         </div>
       ))}
@@ -116,6 +151,7 @@ export function ScreeningHistory({
 export function readScreening(
   values: FormData,
   action: Decision | "RECORD",
+  screeningState?: KycCase["screeningState"],
 ): { screening: KycScreening | null; problem: string | null } {
   const outcomeText = formText(values, "screeningOutcome");
   const lists = values
@@ -167,14 +203,48 @@ export function readScreening(
       problem: "A no-match result must cover the PEP list and at least one sanctions list.",
     };
   }
+  const inForce = screeningState?.matchIdsInForce ?? [];
+  const reviewed = values
+    .getAll("reviewedMatchIds")
+    .filter((value): value is string => typeof value === "string" && inForce.includes(value));
+  const cleared = reasons.includes("FALSE_POSITIVE_CLEARED");
+  if (outcomeText === "NO_MATCH" && inForce.length > 0 && screeningState?.clearable === true) {
+    if (!cleared) {
+      return { screening: null, problem: MATCH_IN_FORCE_PROBLEM };
+    }
+    if (reviewed.length < inForce.length) {
+      return { screening: null, problem: "Tick every match in force that you reviewed." };
+    }
+  }
   return {
-    screening: { outcome: outcomeText, listsChecked: lists, reasonCodes: reasons },
+    screening: {
+      outcome: outcomeText,
+      listsChecked: lists,
+      reasonCodes: reasons,
+      ...(outcomeText === "NO_MATCH" && cleared && reviewed.length > 0
+        ? { reviewedMatchIds: reviewed }
+        : {}),
+    },
     problem: null,
   };
 }
 
 /** The attestation fields: outcome, lists checked, reason codes and the explicit confirmation. */
-export function ScreeningFields({ legend, hint }: { legend: string; hint: string }) {
+export function ScreeningFields({
+  legend,
+  hint,
+  caseId,
+  attestations = [],
+  screeningState,
+}: {
+  legend: string;
+  hint: string;
+  caseId: string;
+  attestations?: KycCase["screeningAttestations"];
+  screeningState?: KycCase["screeningState"];
+}) {
+  const inForceIds = screeningState?.matchIdsInForce ?? [];
+  const matches = attestations.filter((entry) => inForceIds.includes(entry.id));
   return (
     <fieldset className="grid gap-3 rounded-md border border-border p-4">
       <legend className="px-1 text-sm font-semibold">{legend}</legend>
@@ -190,6 +260,31 @@ export function ScreeningFields({ legend, hint }: { legend: string; hint: string
           ))}
         </select>
       </label>
+      {screeningState?.state === "MATCH" && !screeningState.clearable && (
+        <Notice title="Confirmed hit on file" variant="destructive">
+          A confirmed hit is on file for this person. It cannot be cleared.
+        </Notice>
+      )}
+      {screeningState?.state === "MATCH" && screeningState.clearable && matches.length > 0 && (
+        <fieldset className="grid gap-1 rounded-md border border-border p-3 text-sm">
+          <legend className="px-1 font-semibold">Matches in force</legend>
+          <p className="text-xs text-muted-foreground">
+            To clear, tick False positive cleared and every match you reviewed.
+          </p>
+          {matches.map((entry) => (
+            <label key={entry.id} className="flex items-start gap-2">
+              <input type="checkbox" name="reviewedMatchIds" value={entry.id} className="mt-1" />
+              <span>
+                {OUTCOME_LABELS[isOutcome(entry.outcome) ? entry.outcome : "POSSIBLE_MATCH"]},{" "}
+                <DateValue value={entry.attestedAt} />,{" "}
+                {entry.caseId === undefined || entry.caseId === caseId
+                  ? "this case"
+                  : `case ${entry.caseId.slice(0, 8)}`}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div role="group" aria-label="Lists checked" className="grid gap-1 text-sm sm:grid-cols-2">
         {KYC_SCREENING_LISTS.map((list) => (
           <label key={list} className="flex items-center gap-2">
@@ -219,14 +314,20 @@ export function ScreeningFields({ legend, hint }: { legend: string; hint: string
 export function RecordScreeningForm({
   pending,
   onRecord,
+  caseId,
+  attestations,
+  screeningState,
 }: {
   pending: boolean;
   onRecord: (screening: KycScreening) => void;
+  caseId: string;
+  attestations: KycCase["screeningAttestations"];
+  screeningState?: KycCase["screeningState"];
 }) {
   const [problem, setProblem] = useState<string | null>(null);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = readScreening(new FormData(event.currentTarget), "RECORD");
+    const result = readScreening(new FormData(event.currentTarget), "RECORD", screeningState);
     setProblem(result.problem);
     if (result.screening !== null) onRecord(result.screening);
   }
@@ -234,7 +335,10 @@ export function RecordScreeningForm({
     <form onSubmit={submit} className="grid gap-4" aria-label="Record screening result">
       <ScreeningFields
         legend="Record a screening result"
-        hint="A result added later replaces the earlier one. Any outcome other than no match blocks payout release until compliance review."
+        hint="A match blocks payouts and new Funded accounts for this person until it is cleared."
+        caseId={caseId}
+        attestations={attestations}
+        screeningState={screeningState}
       />
       {problem && (
         <Notice title="Screening not recorded" variant="destructive">

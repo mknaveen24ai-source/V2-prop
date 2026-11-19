@@ -52,8 +52,9 @@ import { AffiliateWithdrawalService } from "./affiliate-withdrawal-service.js";
       useFactory: (clients: RuntimeClients) => new AffiliatePricingService(clients.database),
     },
     {
-      // The payout-destination keyring comes from the same config the payout service uses; the
-      // service's default constructor is never relied on.
+      // The payout-destination keyring comes from the same config the payout service uses. The
+      // firm wallets (P-09F) are the one argument left to the service's default constructor, which
+      // reads them from the same API configuration (`configuredPayoutFirmWallets`).
       provide: AffiliateWithdrawalService,
       inject: [RuntimeClients],
       useFactory: (clients: RuntimeClients) =>

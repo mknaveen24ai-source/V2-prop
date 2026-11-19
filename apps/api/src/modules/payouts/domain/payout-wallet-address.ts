@@ -9,7 +9,11 @@
  * An address is never trimmed here: surrounding or inner whitespace makes it invalid.
  */
 import { createHash } from "node:crypto";
-import { resolvePayoutRail, type PayoutChain } from "./payout-rail.js";
+import {
+  PAYOUT_NON_DESTINATION_ADDRESSES,
+  resolvePayoutRail,
+  type PayoutChain,
+} from "./payout-rail.js";
 
 const MASK = (1n << 64n) - 1n;
 const ROUND_CONSTANTS: readonly bigint[] = [
@@ -224,4 +228,29 @@ export function isValidPayoutWalletAddress(
 ): boolean {
   const rail = resolvePayoutRail(asset, network);
   return rail !== null && CHAIN_VALIDATORS[rail.chain](address);
+}
+
+/** Letter case carries no identity for EVM and bech32; Base58 (Tron, Bitcoin legacy) is exact. */
+function comparableAddress(chain: PayoutChain, address: string): string {
+  return chain === "ETHEREUM" || chain === "BSC" || /^bc1/i.test(address)
+    ? address.toLowerCase()
+    : address;
+}
+
+/**
+ * P-09G: true when the address is on the refused list of its rail (USDT token contract, zero or
+ * burn address, `PAYOUT_NON_DESTINATION_ADDRESSES`). False for an unknown rail. The HTTP schemas use
+ * this; the firm's own wallets come from configuration and stay a service check.
+ */
+export function isPayoutNonDestinationAddress(
+  asset: string,
+  network: string,
+  address: string,
+): boolean {
+  const rail = resolvePayoutRail(asset, network);
+  if (rail === null) return false;
+  const wanted = comparableAddress(rail.chain, address);
+  return PAYOUT_NON_DESTINATION_ADDRESSES[rail.chain].some(
+    (refused) => comparableAddress(rail.chain, refused) === wanted,
+  );
 }

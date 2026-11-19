@@ -1,10 +1,16 @@
 import { z } from "zod";
 import { resolvePayoutRail } from "../domain/payout-rail.js";
-import { isValidPayoutWalletAddress } from "../domain/payout-wallet-address.js";
+import {
+  isPayoutNonDestinationAddress,
+  isValidPayoutWalletAddress,
+} from "../domain/payout-wallet-address.js";
 
 const amount = z.string().regex(/^(?:0|[1-9]\d*)\.\d{8}$/);
 
-/** P-09: the wallet must be a valid address for the named network (unknown network is refused). */
+/**
+ * P-09: the wallet must be a valid address for the named network (unknown network is refused).
+ * P-09G: a token contract, zero or burn address is refused here too (same issue as a malformed wallet).
+ */
 export const payoutDestinationSchema = z
   .object({
     asset: z.enum(["BTC", "USDT"]),
@@ -23,7 +29,10 @@ export const payoutDestinationSchema = z
       return;
     }
     if (destination.wallet.length < 8) return; // the field's own length issue already covers it
-    if (!isValidPayoutWalletAddress(destination.asset, destination.network, destination.wallet)) {
+    if (
+      !isValidPayoutWalletAddress(destination.asset, destination.network, destination.wallet) ||
+      isPayoutNonDestinationAddress(destination.asset, destination.network, destination.wallet)
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["wallet"],

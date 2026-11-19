@@ -143,6 +143,20 @@ describe("affiliate request schemas", () => {
     if (!bad.success) {
       expect(bad.error.issues.map((i) => i.path.join("."))).toEqual(["destination.wallet"]);
     }
+    // P-09G: a token contract or burn address is refused at the schema, like a malformed wallet.
+    for (const [network, wallet] of [
+      ["TRC20", "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"],
+      ["BEP20", "0x000000000000000000000000000000000000dEaD"],
+    ] as const) {
+      const refused = ownWithdrawalSchema.safeParse({
+        amount: "100.00000000",
+        password: "pw",
+        destination: { asset: "USDT", network, wallet, confirmWallet: wallet },
+      });
+      expect(refused.success).toBe(false);
+      if (!refused.success)
+        expect(refused.error.issues.map((i) => i.path.join("."))).toEqual(["destination.wallet"]);
+    }
     for (const amount of ["100", "100.0", "0100.00000000", "-1.00000000", "100.000000001"])
       expect(ownWithdrawalSchema.safeParse({ amount, password: "pw", destination }).success).toBe(
         false,

@@ -3,8 +3,10 @@ import {
   requestCompetitionPrizePayoutSchema,
   requestUniversalPayoutSchema,
 } from "./payout-api.schemas.js";
+import { isPayoutNonDestinationAddress } from "../domain/payout-wallet-address.js";
 
-const TRON = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const TRON = "TJEh7TX8sNj5uq4hXKyYdTrnGmeeG48top";
+const USDT_TRON_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 const EVM = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -68,5 +70,33 @@ describe("P-09 payout request wallet validation", () => {
     expect(universal("USDT", "TRC20", `${TRON.slice(0, 10)} ${TRON.slice(10)}`).success).toBe(
       false,
     );
+  });
+
+  it("rejects a token contract, a zero address and a burn address at destination.wallet (P-09G)", () => {
+    const refused: readonly [string, string, string][] = [
+      ["USDT", "TRC20", USDT_TRON_CONTRACT],
+      ["USDT", "TRC20", "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"],
+      ["USDT", "ERC20", "0xdAC17F958D2ee523a2206206994597C13D831ec7"],
+      ["USDT", "BEP20", "0xdac17f958d2ee523a2206206994597c13d831ec7"],
+      ["USDT", "BEP20", "0x000000000000000000000000000000000000dEaD"],
+      ["USDT", "ERC20", "0x0000000000000000000000000000000000000000"],
+      ["BTC", "BTC", "1BitcoinEaterAddressDontSendf59kuE"],
+      ["BTC", "BTC", "1111111111111111111114oLvT2"],
+    ];
+    for (const [asset, network, wallet] of refused) {
+      const result = universal(asset, network, wallet);
+      expect(result.success, `${network} ${wallet}`).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.path.join("."))).toEqual(["destination.wallet"]);
+      }
+      expect(prize(asset, network, wallet).success, `prize ${network} ${wallet}`).toBe(false);
+    }
+  });
+
+  it("still accepts a different valid wallet next to the refused list (P-09G)", () => {
+    expect(isPayoutNonDestinationAddress("USDT", "TRC20", TRON)).toBe(false);
+    expect(isPayoutNonDestinationAddress("USDT", "TRC20", USDT_TRON_CONTRACT)).toBe(true);
+    expect(isPayoutNonDestinationAddress("USDT", "ERC20", EVM)).toBe(false);
+    expect(isPayoutNonDestinationAddress("USDT", "SOLANA", USDT_TRON_CONTRACT)).toBe(false);
   });
 });

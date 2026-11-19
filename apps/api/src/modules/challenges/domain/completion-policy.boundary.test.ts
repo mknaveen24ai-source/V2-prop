@@ -190,14 +190,26 @@ describe("consistency boundary (best day / total net profit x 100, at most 35% i
     ["exactly 35%", "3500", "10000", "35", true],
     ["best day one minor unit over", "3500.00000001", "10000", "35.0000000001", false],
     ["best day one minor unit under", "3499.99999999", "10000", "34.9999999999", true],
-    ["total one minor unit under", "3500", "9999.99999999", "35.000000000035", false],
-    ["total one minor unit over", "3500", "10000.00000001", "34.999999999965", true],
+    [
+      "total one minor unit under",
+      "3500",
+      "9999.99999999",
+      "35.000000000035000000000035000000000035000000000035000000000035",
+      false,
+    ],
+    [
+      "total one minor unit over",
+      "3500",
+      "10000.00000001",
+      "34.999999999965000000000034999999999965000000000034999999999965",
+      true,
+    ],
     ["both amounts nudged, still exactly 35%", "3500.00000007", "10000.0000002", "35", true],
     [
       "both amounts nudged, a hair over 35%",
       "3500.00000007",
       "10000.00000019",
-      "35.000000000035",
+      "35.000000000034999999999335000000012634999999759935000004561235",
       false,
     ],
     ["no best day", "0", "5000", "0", true],
@@ -213,8 +225,8 @@ describe("consistency boundary (best day / total net profit x 100, at most 35% i
     expect(completionConsistencyPct("100", "-0.00000001")).toBeNull();
   });
 
-  it("pins the decimal precision of the settled formula (20 significant digits)", () => {
-    expect(completionConsistencyPct("1", "3")).toBe("33.333333333333333333");
+  it("pins the decimal precision of the settled formula (64 significant digits)", () => {
+    expect(completionConsistencyPct("1", "3")).toBe(`33.${"3".repeat(62)}`);
   });
 
   it.each([

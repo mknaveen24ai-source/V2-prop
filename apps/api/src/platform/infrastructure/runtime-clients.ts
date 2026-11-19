@@ -16,7 +16,9 @@ const READINESS_POOL = Object.freeze({
 });
 
 /** R-06B: Redis guards rate limits, one-time tickets and password attempts. When it is down or
- * black-holed, a guarded request must answer 503 in about a second, never wait. */
+ * black-holed, a guarded request must answer 503 within a fixed bound, never wait.
+ * R-06C: that bound for opening Redis is `connectMilliseconds + abandonMilliseconds` = 1.75 s
+ * (see `RuntimeClients.connect()`). */
 const REDIS_TIME_LIMITS = Object.freeze({
   /** TCP/TLS connect, enforced by the client socket (it closes the attempt itself). */
   socketConnectMilliseconds: 1_000,
@@ -63,6 +65,10 @@ interface RedisLifecycle {
 
 const lifecycles = new WeakMap<RedisClientType, RedisLifecycle>();
 
+/** R-06C: the first shutdown, so a repeated shutdown hook returns it instead of closing the
+ * database pools twice (which throws). Kept outside the class for the same reason as above. */
+const shutdowns = new WeakMap<RuntimeClients, Promise<void>>();
+
 function createSecurityRedisClient(url: string): RedisClientType {
   const redis: RedisClientType = createClient({
     url,
@@ -97,25 +103,41 @@ function createSecurityRedisClient(url: string): RedisClientType {
   return redis;
 }
 
+/** Open or ready (but not both) with no attempt in flight is a stale state. R-06C: a destroy()
+ * while the TCP connect is still pending leaves node-redis ready but not open once that connect
+ * finishes; its socket is still alive and every command on it fails as closed. */
+function destroyStale(redis: RedisClientType): void {
+  if (redis.isOpen || redis.isReady) redis.destroy();
+}
+
+/** Every failure, including a synchronous throw from the client, is reported as
+ * SECURITY_COORDINATION_UNAVAILABLE, so callers need no wrapping of their own. */
 async function openRedis(redis: RedisClientType): Promise<void> {
-  // Open but not ready with no attempt in flight is a stale state: start from a closed client.
-  if (redis.isOpen) redis.destroy();
-  const attempt = redis.connect();
+  let attempt: Promise<unknown> | undefined;
   try {
+    // Start from a closed client.
+    destroyStale(redis);
+    attempt = redis.connect();
     await within(attempt, REDIS_TIME_LIMITS.connectMilliseconds);
   } catch (error: unknown) {
     // Abandon the attempt for good. destroy() stops it and leaves the client closed, so the
     // next request starts a fresh connect once Redis is back. The abandoned attempt still
     // unwinds asynchronously and would close the socket of a newer attempt, so wait for it
     // (bounded) before this connect reports failure and a new one may start.
-    if (redis.isOpen) redis.destroy();
-    await within(
-      attempt.then(
-        () => undefined,
-        () => undefined,
-      ),
-      REDIS_TIME_LIMITS.abandonMilliseconds,
-    ).catch(() => undefined);
+    try {
+      destroyStale(redis);
+    } catch {
+      // The failure below is what the caller needs; a failed cleanup must not replace it.
+    }
+    if (attempt !== undefined) {
+      await within(
+        attempt.then(
+          () => undefined,
+          () => undefined,
+        ),
+        REDIS_TIME_LIMITS.abandonMilliseconds,
+      ).catch(() => undefined);
+    }
     throw new SecurityCoordinationUnavailableError("Security coordination failed", {
       cause: error,
     });
@@ -156,10 +178,14 @@ export class RuntimeClients implements OnApplicationShutdown {
     this.redis = createSecurityRedisClient(config.redis.url);
   }
 
-  /** Opens Redis if needed. Fails within about a second with SECURITY_COORDINATION_UNAVAILABLE
-   * (HTTP 503), so a guarded request fails closed instead of waiting. */
+  /** Opens Redis if needed. When Redis is down or black-holed it fails with
+   * SECURITY_COORDINATION_UNAVAILABLE (HTTP 503), so a guarded request fails closed instead of
+   * waiting. Worst case 1.75 s: the connect limit (1.5 s, which also ends a stalled 1 s TCP
+   * connect) plus at most 0.25 s waiting for the abandoned attempt to unwind. A request that
+   * joins an attempt already in flight waits less. */
   async connect(): Promise<void> {
-    if (this.redis.isReady) return;
+    // Ready alone is not enough: ready but not open is the stale state `destroyStale` clears.
+    if (this.redis.isReady && this.redis.isOpen) return;
     const lifecycle = lifecycles.get(this.redis);
     if (!lifecycle) return openRedis(this.redis);
     lifecycle.connecting ??= openRedis(this.redis).finally(() => {
@@ -168,11 +194,20 @@ export class RuntimeClients implements OnApplicationShutdown {
     return lifecycle.connecting;
   }
 
-  async onApplicationShutdown(): Promise<void> {
-    await Promise.all([
-      this.database.close(),
-      this.readinessDatabase.close(),
-      closeRedis(this.redis),
-    ]);
+  /** Idempotent: a repeated call returns the first call's promise. */
+  onApplicationShutdown(): Promise<void> {
+    let shutdown = shutdowns.get(this);
+    if (shutdown === undefined) {
+      const close = async (): Promise<void> => {
+        await Promise.all([
+          this.database.close(),
+          this.readinessDatabase.close(),
+          closeRedis(this.redis),
+        ]);
+      };
+      shutdown = close();
+      shutdowns.set(this, shutdown);
+    }
+    return shutdown;
   }
 }

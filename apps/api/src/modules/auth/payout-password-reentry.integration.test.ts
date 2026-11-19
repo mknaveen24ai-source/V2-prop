@@ -35,7 +35,7 @@ vi.mock("./shared/index.js", async (importOriginal) => {
 
 const PASSWORD = "payout-fixture-password";
 const config = loadApiConfig();
-const redis = createClient({ url: "redis://127.0.0.1:6380" });
+const redis = createClient({ url: config.redis.url });
 
 describe("payout password re-entry security", () => {
   let database: IsolatedTestDatabase;

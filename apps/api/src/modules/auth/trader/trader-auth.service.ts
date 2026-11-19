@@ -251,9 +251,8 @@ export class TraderAuthService {
         `rate:trader:payout-password:user:${rateLimitFingerprint(userId)}`,
         `rate:trader:payout-password:ip:${rateLimitFingerprint(canonicalClientIp(context.ip))}`,
       ];
-      await this.clients.connect().catch(() => {
-        throw new SecurityCoordinationUnavailableError("Security coordination failed");
-      });
+      // connect() reports every failure as SECURITY_COORDINATION_UNAVAILABLE (R-06C).
+      await this.clients.connect();
       if (!(await coordinator.reservePasswordAttempt(keys, attemptId))) {
         throw new TraderAuthError("RATE_LIMITED", "Payout password attempt limit exceeded");
       }
@@ -286,6 +285,10 @@ export class TraderAuthService {
     // never erase unrelated failures or permit a payout without its audit.
     if (success) {
       try {
+        // R-06C: another request's timed-out command may have closed the shared connection
+        // since the reservation. Reconnect first; a failure still keeps the reservation and
+        // fails closed with a DENIED audit.
+        await this.clients.connect();
         await coordinator.releaseSuccessfulPasswordAttempt(keys, attemptId);
       } catch (error: unknown) {
         await audit("PAYOUT_PASSWORD_REENTRY_DENIED", false);

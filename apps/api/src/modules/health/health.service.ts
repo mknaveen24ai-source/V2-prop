@@ -30,6 +30,10 @@ function within<T>(operation: Promise<T>, timeoutMilliseconds: number): Promise<
 @Injectable()
 export class HealthService {
   private readonly timeoutMilliseconds: number;
+  /** R-06C: the readiness PING still waiting for Redis. A frozen Redis never answers, and the
+   * client stops timing a command once it is written, so a new PING per probe would pile up
+   * without bound. While one is unanswered, a probe fails (not ready) without sending another. */
+  private pingInFlight: Promise<unknown> | undefined;
 
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
@@ -52,7 +56,7 @@ export class HealthService {
           this.clients.readinessDatabase.query("SELECT 1 AS healthy", []),
           this.timeoutMilliseconds,
         ),
-        within(this.clients.redis.ping(), this.timeoutMilliseconds),
+        within(this.pingRedis(), this.timeoutMilliseconds),
         // Phase 9 (design 3): a process that is not at the LIVE owner generation is not ready. The
         // read uses the dedicated readiness pool and never the cached verdict of the request guard.
         within(assertAuthorityLive(this.clients.readinessDatabase), this.timeoutMilliseconds),
@@ -64,5 +68,18 @@ export class HealthService {
         message: "Service is not ready",
       });
     }
+  }
+
+  private pingRedis(): Promise<unknown> {
+    if (this.pingInFlight !== undefined) {
+      return Promise.reject(new Error("HEALTH_REDIS_PING_UNANSWERED"));
+    }
+    const ping: Promise<unknown> = this.clients.redis.ping();
+    this.pingInFlight = ping;
+    const settled = () => {
+      if (this.pingInFlight === ping) this.pingInFlight = undefined;
+    };
+    void ping.then(settled, settled);
+    return ping;
   }
 }

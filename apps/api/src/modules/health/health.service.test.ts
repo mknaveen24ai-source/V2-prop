@@ -131,4 +131,59 @@ describe("HealthService", () => {
     await Promise.resolve();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("R-06C: sends at most one readiness PING while an earlier one is unanswered", async () => {
+    vi.useFakeTimers();
+    let answer!: (reply: string) => void;
+    const ping = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockResolvedValue("PONG");
+    const database = {
+      query: vi.fn().mockResolvedValue({ rows: [generationRow("LIVE", 1)], rowCount: 1 }),
+    } as unknown as DatabaseClient;
+    const service = new HealthService(
+      { readinessDatabase: database, redis: { ping } } as unknown as RuntimeClients,
+      25,
+    );
+    const notReady = { response: { code: "SERVICE_NOT_READY" }, status: 503 };
+
+    // A frozen Redis never answers the first PING; the probe times out.
+    const first = service.ready().catch((failure: unknown) => failure);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(await first).toMatchObject(notReady);
+    // Later probes fail at once instead of stacking another PING on the frozen connection.
+    await expect(service.ready()).rejects.toMatchObject(notReady);
+    await expect(service.ready()).rejects.toMatchObject(notReady);
+    expect(ping).toHaveBeenCalledTimes(1);
+
+    // Once the PING is answered, the next probe sends a new one and the service is ready.
+    answer("PONG");
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(service.ready()).resolves.toEqual({ status: "ready" });
+    expect(ping).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("R-06C: lets the next probe PING again after a readiness PING fails", async () => {
+    const ping = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("socket closed"))
+      .mockResolvedValue("PONG");
+    const database = {
+      query: vi.fn().mockResolvedValue({ rows: [generationRow("LIVE", 1)], rowCount: 1 }),
+    } as unknown as DatabaseClient;
+    const service = new HealthService(
+      { readinessDatabase: database, redis: { ping } } as unknown as RuntimeClients,
+      25,
+    );
+
+    await expect(service.ready()).rejects.toMatchObject({ status: 503 });
+    await expect(service.ready()).resolves.toEqual({ status: "ready" });
+    expect(ping).toHaveBeenCalledTimes(2);
+  });
 });

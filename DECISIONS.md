@@ -782,3 +782,11 @@ Founder decision (2026-11-18, question dialog, thirteenth session), for row F-04
 - A sanctions or PEP match that is in force for a person (D-90: not cleared with FALSE_POSITIVE_CLEARED, or a confirmed hit) blocks the creation and the activation of a funded account for that person, not only payouts and KYC approvals. This covers a match recorded after KYC approval, for example when a risk hold is lifted later. The account can be created once an admin clears the match under D-90.
 
 None of this grants deployment authority.
+
+## D-92 A trader blocked by a screening match sees a neutral hold message (2026-11-19)
+
+Founder decision (2026-11-19, question dialog, fourteenth session), for row F-04B of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- When a sanctions or PEP match in force (D-90, D-91) blocks the creation or activation of a trader's funded account, the trader sees a neutral code and text (`FUNDED_COMPLIANCE_REVIEW`, "on hold pending a review, contact support"). The message never says that sanctions or PEP screening flagged the person. The money stays held and nothing is activated. Admins still see the match and its state.
+
+None of this grants deployment authority.

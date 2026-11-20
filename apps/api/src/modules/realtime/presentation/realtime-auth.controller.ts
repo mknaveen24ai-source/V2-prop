@@ -1,4 +1,15 @@
-import { Body, Controller, Header, Headers, HttpCode, Inject, Post, Req } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  Post,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import { InternalServiceGuard } from "../../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
@@ -57,6 +68,7 @@ export class RealtimeAuthController {
 }
 
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/realtime/tickets")
 export class InternalRealtimeTicketController {
   private readonly config = loadApiConfig();
@@ -74,6 +86,7 @@ export class InternalRealtimeTicketController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)
@@ -105,6 +118,7 @@ export class InternalRealtimeTicketController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

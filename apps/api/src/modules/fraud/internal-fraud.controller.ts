@@ -1,4 +1,5 @@
-import { Controller, Headers, HttpCode, Inject, Post } from "@nestjs/common";
+import { Controller, Headers, HttpCode, Inject, Post, UseGuards } from "@nestjs/common";
+import { InternalServiceGuard } from "../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { FraudScanService } from "./fraud-scan.service.js";
@@ -8,6 +9,7 @@ import { InternalRoute } from "../../platform/security/route-audience.js";
  * funded-capital cap. Authenticated like every internal route: the shared service secret, and
  * never a browser (an Origin header is refused). */
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/fraud")
 export class InternalFraudController {
   private readonly config = loadApiConfig();
@@ -20,6 +22,7 @@ export class InternalFraudController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

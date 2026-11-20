@@ -1,4 +1,5 @@
-import { Controller, Headers, HttpCode, Post } from "@nestjs/common";
+import { Controller, Headers, HttpCode, Post, UseGuards } from "@nestjs/common";
+import { InternalServiceGuard } from "../../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { SystemClock } from "@propfirm/shared/time";
@@ -21,6 +22,7 @@ export interface PaymentReconcileResult extends PaymentReconciliationCounts {
 }
 
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/payments")
 export class InternalPaymentReconciliationController {
   private readonly config = loadApiConfig();
@@ -37,6 +39,7 @@ export class InternalPaymentReconciliationController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

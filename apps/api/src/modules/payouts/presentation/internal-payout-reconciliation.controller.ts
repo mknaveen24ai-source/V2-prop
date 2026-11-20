@@ -1,4 +1,5 @@
-import { Controller, Header, Headers, HttpCode, Post } from "@nestjs/common";
+import { Controller, Header, Headers, HttpCode, Post, UseGuards } from "@nestjs/common";
+import { InternalServiceGuard } from "../../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { PayoutChainReconciliationService } from "../infrastructure/payout-chain-reconciliation.service.js";
@@ -6,6 +7,7 @@ import { InternalRoute } from "../../../platform/security/route-audience.js";
 
 /** P-02: the Worker's trigger for the on-chain check of paid payouts (service-to-service only). */
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/payouts")
 export class InternalPayoutReconciliationController {
   private readonly config = loadApiConfig();
@@ -19,6 +21,7 @@ export class InternalPayoutReconciliationController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

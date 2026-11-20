@@ -1,4 +1,5 @@
-import { Controller, Header, Headers, HttpCode, Param, Post } from "@nestjs/common";
+import { Controller, Header, Headers, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { InternalServiceGuard } from "../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
@@ -13,6 +14,7 @@ function authenticationError(): Error & { code: string } {
 }
 
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/competitions")
 export class InternalCompetitionRewardsController {
   private readonly config = loadApiConfig();
@@ -27,6 +29,7 @@ export class InternalCompetitionRewardsController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

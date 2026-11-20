@@ -1,4 +1,5 @@
-import { Controller, Header, Headers, HttpCode, Param, Post } from "@nestjs/common";
+import { Controller, Header, Headers, HttpCode, Param, Post, UseGuards } from "@nestjs/common";
+import { InternalServiceGuard } from "../../../platform/security/internal-service.guard.js";
 import { loadApiConfig } from "@propfirm/config/server";
 import type { ChallengePhaseAttemptId } from "@propfirm/contracts/ids";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
@@ -8,6 +9,7 @@ import { RequestChallengeCompletionReviewUseCase } from "../application/index.js
 import { InternalRoute } from "../../../platform/security/route-audience.js";
 
 @InternalRoute()
+@UseGuards(InternalServiceGuard)
 @Controller("internal/challenges")
 export class InternalChallengeCompletionController {
   private readonly config = loadApiConfig();
@@ -22,6 +24,7 @@ export class InternalChallengeCompletionController {
     @Headers("authorization") authorization: string | undefined,
     @Headers("origin") origin: string | undefined,
   ) {
+    // Defence in depth: InternalServiceGuard (S-13) authenticates first; keep both rules identical.
     if (
       origin !== undefined ||
       !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)

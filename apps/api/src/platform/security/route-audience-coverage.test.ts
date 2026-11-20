@@ -4,6 +4,7 @@ import { RequestMethod } from "@nestjs/common";
 import { MetadataScanner } from "@nestjs/core";
 import { describe, expect, it } from "vitest";
 import { AppModule } from "../../app.module.js";
+import { InternalServiceGuard } from "./internal-service.guard.js";
 import { readRouteAudience, type RouteAudienceKind } from "./route-audience.js";
 
 type Constructor = abstract new (...args: never[]) => object;
@@ -157,5 +158,29 @@ describe("route audience coverage (A-01)", () => {
     const counts: Record<string, number> = {};
     for (const r of all) counts[r.kind] = (counts[r.kind] ?? 0) + 1;
     expect(counts).toEqual({ ADMIN: 165, TRADER: 79, PUBLIC: 21, SUPPORT: 18, INTERNAL: 9 });
+  });
+
+  it("guards every controller with an internal route by InternalServiceGuard (S-13)", () => {
+    const scanner = new MetadataScanner();
+    const unguarded: string[] = [];
+    let internalControllers = 0;
+    for (const controller of collectControllers(AppModule)) {
+      const prototype = controller.prototype as Record<string, unknown>;
+      const hasInternalRoute = scanner.getAllMethodNames(prototype).some((name) => {
+        const method = prototype[name];
+        return (
+          typeof method === "function" &&
+          Reflect.getMetadata(METHOD_METADATA, method) !== undefined &&
+          readRouteAudience(method, controller)?.kind === "INTERNAL"
+        );
+      });
+      if (!hasInternalRoute) continue;
+      internalControllers += 1;
+      const guards = Reflect.getMetadata("__guards__", controller) as unknown[] | undefined;
+      if (!Array.isArray(guards) || !guards.includes(InternalServiceGuard))
+        unguarded.push(controller.name);
+    }
+    expect(internalControllers).toBeGreaterThan(0);
+    expect(unguarded).toEqual([]);
   });
 });

@@ -17,8 +17,8 @@ const caddyBase = (surface) => state.urls[`caddy${surface[0].toUpperCase()}${sur
 // The Engine's internal handlers answer INTERNAL_AUTHENTICATION_FAILED; anything else never reached them.
 const reachedEngineInternal = (response) =>
   response.text.includes("INTERNAL_AUTHENTICATION_FAILED");
-// The API's internal controllers answer INTERNAL_AUTHENTICATION_FAILED, or VALIDATION_FAILED for
-// the ticket routes that still validate first (S-13).
+// The API's internal controllers answer INTERNAL_AUTHENTICATION_FAILED; a guard authenticates
+// before any body validation (S-13), so VALIDATION_FAILED here also means the route was reached.
 const reachedApiInternal = (response) =>
   /INTERNAL_AUTHENTICATION_FAILED|VALIDATION_FAILED/.test(response.text);
 
@@ -171,7 +171,7 @@ describe("[Internal routes] API /api/v1/internal/* through Caddy", () => {
     },
   );
 
-  it.fails("[S-13] internal ticket consume authenticates before validating the body", async () => {
+  it("[S-13] internal ticket consume authenticates before validating the body", async () => {
     const response = await viaApi("/api/v1/internal/realtime/tickets/consume");
     expect(response.status).toBe(401);
   });

@@ -13,6 +13,24 @@ export interface DatabaseTransaction {
 
 const TRANSIENT_TRANSACTION_CODES = new Set(["40001", "40P01", "55P03", "57014"]);
 
+/** Runs inside every transaction on its pool before the operation's first statement and rejects
+ * to refuse the whole transaction. Its error is rethrown as is; give it a code that is not a
+ * transient SQLSTATE so it is never retried. */
+export type TransactionFence = (transaction: DatabaseTransaction) => Promise<void>;
+
+const transactionFences = new WeakMap<Pool, TransactionFence>();
+
+/** ENG-FENCE: only the Engine registers one, for its own pool; API and Worker pools have none
+ * and keep their exact behaviour. One fence per pool, never silently replaced. */
+export function registerTransactionFence(pool: Pool, fence: TransactionFence): void {
+  if (transactionFences.has(pool)) {
+    throw new Error("This pool already has a transaction fence");
+  }
+  transactionFences.set(pool, fence);
+}
+
+const LEADING_SET_TRANSACTION = /^\s*SET\s+TRANSACTION\b/i;
+
 export interface TransactionOptions {
   readonly metric?: Extract<DatabaseOperation, "order" | "settlement">;
   /** Total attempts, including the first. Retries are opt-in because callbacks must be replay-safe. */
@@ -122,7 +140,7 @@ async function transactionAttempt<Result>(
       ]);
     }
 
-    const transaction: DatabaseTransaction = {
+    const direct: DatabaseTransaction = {
       [databaseTransactionBrand]: true,
       query<Row extends QueryResultRow>(
         text: string,
@@ -131,8 +149,31 @@ async function transactionAttempt<Result>(
         return client.query<Row>(text, [...parameters]);
       },
     };
+    const fence = transactionFences.get(pool);
+    // The fence runs before the operation's first statement, so it is the first lock the
+    // transaction takes. A leading SET TRANSACTION goes first: PostgreSQL refuses to change the
+    // isolation level after any query (Engine hydration opens REPEATABLE READ READ ONLY).
+    let fenced: Promise<void> | undefined;
+    const transaction: DatabaseTransaction =
+      fence === undefined
+        ? direct
+        : {
+            [databaseTransactionBrand]: true,
+            query<Row extends QueryResultRow>(
+              text: string,
+              parameters: readonly unknown[],
+            ): Promise<QueryResult<Row>> {
+              if (fenced === undefined) {
+                if (LEADING_SET_TRANSACTION.test(text)) return direct.query<Row>(text, parameters);
+                fenced = fence(direct);
+              }
+              return fenced.then(() => direct.query<Row>(text, parameters));
+            },
+          };
 
     const result = await operation(transaction);
+    // A refusal the operation swallowed still rolls the transaction back.
+    if (fenced !== undefined) await fenced;
     await client.query("COMMIT");
     return result;
   } catch (error: unknown) {

@@ -9,6 +9,10 @@ import type {
   RiskContinuityOpening,
   RiskContinuityPersistencePort,
 } from "../application/risk-continuity-service.js";
+import {
+  ENGINE_TENURE_FENCE_LOCK,
+  isEngineTenureFenced,
+} from "../../runtime/infrastructure/postgres-engine-tenure-fence.js";
 
 /** Serializes continuity mutations independently of the session ownership lock, so a stale
  * owner and its successor can never interleave a containment with a checkpoint or close. */
@@ -76,6 +80,12 @@ export class PostgresRiskContinuityPersistence implements RiskContinuityPersiste
 
   open(epochId: string, engineInstanceId: string): Promise<RiskContinuityOpening> {
     return withTransaction(this.database.pool, async (transaction) => {
+      // ENG-FENCE, taken first (fence, then continuity, then accounts, as in every path): waits
+      // for every Engine write already inside a transaction, so each one either commits before
+      // this tenure opens and hydrates, or starts later and is refused.
+      await transaction.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        ENGINE_TENURE_FENCE_LOCK,
+      ]);
       await transaction.query("SELECT pg_advisory_xact_lock(hashtext($1))", [CONTINUITY_LOCK]);
       const now = (
         await transaction.query<{ now: Date } & QueryResultRow>(
@@ -221,6 +231,19 @@ export class PostgresRiskContinuityPersistence implements RiskContinuityPersiste
   ): Promise<boolean> {
     if (!Number.isFinite(lagMilliseconds) || lagMilliseconds < 0)
       throw new RangeError("Continuity lag must be a non-negative number of milliseconds");
+    // The tenure fence refuses this transaction exactly when the epoch is no longer OPEN, which
+    // is the superseded answer (false), so the service still reports lost authority.
+    return this.#advanceTransaction(epochId, lagMilliseconds, proof).catch((error: unknown) => {
+      if (isEngineTenureFenced(error)) return false;
+      throw error;
+    });
+  }
+
+  #advanceTransaction(
+    epochId: string,
+    lagMilliseconds: number,
+    proof: Readonly<Record<string, string | number>> | null,
+  ): Promise<boolean> {
     return withTransaction(this.database.pool, async (transaction) => {
       await transaction.query("SELECT pg_advisory_xact_lock(hashtext($1))", [CONTINUITY_LOCK]);
       const updated = await transaction.query(

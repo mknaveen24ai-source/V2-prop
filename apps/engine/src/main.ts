@@ -11,6 +11,7 @@ import {
   OperationalReporter,
   databaseOperationalMetrics,
   assertAuthorityLive,
+  registerTransactionFence,
 } from "@propfirm/database";
 import {
   BiQuoteMarketDataProvider,
@@ -86,6 +87,7 @@ import { PostgresRiskObligationPersistence } from "./modules/risk/infrastructure
 import { PostgresAccountRiskHoldPersistence } from "./modules/risk/infrastructure/postgres-account-risk-hold-persistence.js";
 import { PostgresRiskContinuityPersistence } from "./modules/risk/infrastructure/postgres-risk-continuity-persistence.js";
 import { EngineRiskContinuity } from "./modules/risk/application/risk-continuity-service.js";
+import { engineTenureFence } from "./modules/runtime/infrastructure/postgres-engine-tenure-fence.js";
 import {
   EngineRealtimeSnapshotSource,
   ApiRealtimeTicketVerifier,
@@ -301,6 +303,13 @@ const riskContinuity: EngineRiskContinuity = new EngineRiskContinuity({
   onAuthorityLost: () => runtime.beginStopping(),
 });
 runtime.useRiskContinuity(riskContinuity);
+// ENG-FENCE: every Engine transaction runs only while this tenure's epoch is still OPEN, so a
+// write that outlives a lost tenure is refused instead of committing after the successor
+// hydrated. Inert until open() succeeds (the epoch id is null before that and during a re-open).
+registerTransactionFence(
+  database.pool,
+  engineTenureFence(() => riskContinuity.epochId),
+);
 // Stored breach candidates load before admission and fence version-changing commands until
 // claimed; claiming them is mandatory recovery that gates every pass into READY.
 runtime.useAccountRiskFence(liveRiskService);

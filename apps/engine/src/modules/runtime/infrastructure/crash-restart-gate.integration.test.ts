@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
+  createDatabaseClient,
+  registerTransactionFence,
+  type DatabaseClient,
+} from "@propfirm/database";
+import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
@@ -12,7 +17,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
 import { decimalFromString } from "@propfirm/shared/decimal";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { AcceptedTickPipeline, EngineMarketData } from "../../market-data/application/index.js";
 import { QuoteStore } from "../../market-data/domain/index.js";
@@ -21,6 +26,7 @@ import { PositionProtectionService } from "../../orders/application/position-pro
 import { PostgresExecutionPersistence } from "../../orders/infrastructure/postgres-execution-persistence.js";
 import { PostgresOrderPersistence } from "../../orders/infrastructure/postgres-order-persistence.js";
 import { PostgresPositionClosePersistence } from "../../orders/infrastructure/postgres-position-close-persistence.js";
+import { PostgresProtectionModification } from "../../orders/infrastructure/postgres-protection-modification.js";
 import {
   PostgresProtectionTriggerPersistence,
   PROTECTION_TRIGGER_SCOPE,
@@ -30,12 +36,15 @@ import {
   ClaimChallengeTerminalBreach,
 } from "../../risk/application/challenge-risk-use-cases.js";
 import { LiveRiskService } from "../../risk/application/live-risk-service.js";
+import { EngineRiskContinuity } from "../../risk/application/risk-continuity-service.js";
 import { UtcEvaluationCalendar } from "../../risk/infrastructure/configured-broker-calendar.js";
 import { DrizzleChallengeRiskPersistence } from "../../risk/infrastructure/drizzle-challenge-risk-persistence.js";
+import { PostgresRiskContinuityPersistence } from "../../risk/infrastructure/postgres-risk-continuity-persistence.js";
 import { PostgresRiskObligationPersistence } from "../../risk/infrastructure/postgres-risk-obligation-persistence.js";
 import { EngineRuntime } from "../application/index.js";
 import { PostgresEngineHydrationRepository } from "./postgres-engine-hydration.js";
 import { PostgresSingleEngineOwnership } from "./postgres-engine-ownership.js";
+import { engineTenureFence, isEngineTenureFenced } from "./postgres-engine-tenure-fence.js";
 
 // ENG-GATE crash and restart with open positions, against a real PostgreSQL and the main.ts
 // composition. A crash is modelled the way production sees one: the owner's PostgreSQL session
@@ -43,7 +52,9 @@ import { PostgresSingleEngineOwnership } from "./postgres-engine-ownership.js";
 // crashed instance is never asked to `stop()` before its successor takes over. What is pinned:
 // the successor hydrates the same durable state, an in-flight breach claim or protective close is
 // neither lost nor doubled, and anything the crashed instance still tries to write is either
-// rejected or an idempotent replay of the same durable effect.
+// rejected or an idempotent replay of the same durable effect. Each instance has its own pool with
+// the ENG-FENCE tenure fence and its continuity epoch, as main.ts composes it, so a write the
+// crashed instance issues after its successor opened is refused (ENGINE_TENURE_FENCED).
 
 const NOW = new Date("2026-10-14T12:00:00.000Z"); // Wednesday inside the verified EURUSD session.
 const DAY = "2026-10-14";
@@ -54,6 +65,17 @@ function gate() {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => (open = resolve));
   return { open, opened };
+}
+
+/** True when the error, or anything it wraps, is the tenure fence refusing the write. */
+function tenureFenced(error: unknown): boolean {
+  for (let current = error, depth = 0; current !== undefined && depth < 5; depth += 1) {
+    if (isEngineTenureFenced(current)) return true;
+    if (current instanceof AggregateError && current.errors.some((inner) => tenureFenced(inner)))
+      return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
 }
 
 async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
@@ -67,6 +89,7 @@ async function waitFor(check: () => Promise<boolean> | boolean, what: string): P
 describe("ENG-GATE crash and restart with open positions", () => {
   let db: IsolatedTestDatabase;
   let accountId: string;
+  const clients: DatabaseClient[] = [];
 
   beforeAll(async () => {
     db = await createIsolatedTestDatabase({
@@ -90,8 +113,17 @@ describe("ENG-GATE crash and restart with open positions", () => {
     await setDatabaseRiskClock(db, NOW);
   });
 
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()));
+  });
+
   /** main.ts composition; the gates hold a claim or close before it reaches PostgreSQL. */
   function engine(options: { claimGate?: Promise<void>; closeGate?: Promise<void> } = {}) {
+    // One Engine process: its own pool, carrying the tenure fence main.ts registers.
+    const url = new URL(loadDatabaseToolingConfig().databaseUrl);
+    url.pathname = `/${db.databaseName}`;
+    const database = createDatabaseClient({ databaseUrl: url.toString(), pool: { max: 6 } });
+    clients.push(database);
     const now = NOW.getTime();
     const clock = { now: () => new Date(now) };
     const provider = new MockMarketDataProvider();
@@ -114,12 +146,12 @@ describe("ENG-GATE crash and restart with open positions", () => {
     });
     const runtime = new EngineRuntime(
       randomUUID(),
-      new PostgresEngineHydrationRepository(db.client),
-      new PostgresSingleEngineOwnership(db.client, 250),
+      new PostgresEngineHydrationRepository(database),
+      new PostgresSingleEngineOwnership(database, 250),
       marketData,
       clock,
     );
-    const challengeRisk = new DrizzleChallengeRiskPersistence(db.client);
+    const challengeRisk = new DrizzleChallengeRiskPersistence(database);
     const realClaim = new ClaimChallengeTerminalBreach(challengeRisk);
     const claimAttempts: string[] = [];
     const liveRisk = new LiveRiskService({
@@ -136,9 +168,24 @@ describe("ENG-GATE crash and restart with open positions", () => {
       },
       clock,
       createId: randomUUID,
-      obligations: new PostgresRiskObligationPersistence(db.client),
+      obligations: new PostgresRiskObligationPersistence(database),
       onDiagnostic: () => undefined,
     });
+    // main.ts: the continuity epoch opens before hydration; the fence is inert until it has.
+    const continuity = new EngineRiskContinuity({
+      persistence: new PostgresRiskContinuityPersistence(database),
+      proof: liveRisk,
+      clock,
+      engineInstanceId: randomUUID(),
+      createId: randomUUID,
+      authority: () => runtime.ownsRecoveryAuthority,
+      onAuthorityLost: () => runtime.beginStopping(),
+    });
+    runtime.useRiskContinuity(continuity);
+    registerTransactionFence(
+      database.pool,
+      engineTenureFence(() => continuity.epochId),
+    );
     runtime.useAccountRiskFence(liveRisk);
     runtime.registerRecoveryParticipant(liveRisk);
     const closeGate = options.closeGate;
@@ -151,8 +198,8 @@ describe("ENG-GATE crash and restart with open positions", () => {
       }
     }
     const closePersistence = new GatedClosePersistence(
-      db.client,
-      new DrizzleChallengeSettledExecutionMetrics(db.client, new UtcEvaluationCalendar()),
+      database,
+      new DrizzleChallengeSettledExecutionMetrics(database, new UtcEvaluationCalendar()),
     );
     const closes = new PositionCloseService(
       runtime,
@@ -165,7 +212,7 @@ describe("ENG-GATE crash and restart with open positions", () => {
     const protection = new PositionProtectionService(
       runtime,
       closes,
-      new PostgresProtectionTriggerPersistence(db.client),
+      new PostgresProtectionTriggerPersistence(database),
       { quotes: marketData, clock },
     );
     runtime.registerRecoveryParticipant(protection);
@@ -200,6 +247,9 @@ describe("ENG-GATE crash and restart with open positions", () => {
     return {
       claimAttempts,
       closePersistence,
+      closes,
+      continuity,
+      database,
       emit,
       marketData,
       protection,
@@ -426,10 +476,10 @@ describe("ENG-GATE crash and restart with open positions", () => {
   // On the tick path a breach is claimed directly (no stored candidate: candidates are kept only
   // while the runtime is unavailable, live-risk-service.ts #observe). A crash between detection and
   // commit therefore leaves no durable breach; the held claim models the crashed process's write
-  // that still reaches PostgreSQL afterwards. Observed 2026-11-15: in the "before" order the
-  // crashed instance's claim commits (ownership is the advisory lock on another session, not a
-  // database write fence); the per-lifecycle breach key keeps the total at exactly one and the
-  // successor converges. This test pins the outcome (one breach), not which instance wrote it.
+  // that still reaches PostgreSQL afterwards. Observed 2026-11-15, before ENG-FENCE: in the
+  // "before" order the crashed instance's claim committed (ownership is the advisory lock on
+  // another session) and the breach key kept the total at one. With the tenure fence the stale
+  // claim is refused in both orders and the successor claims exactly once itself.
   it.each(["after", "before"] as const)(
     "crash while a breach claim is in flight, old claim arriving %s the successor's claim: exactly one breach",
     async (order) => {
@@ -452,6 +502,9 @@ describe("ENG-GATE crash and restart with open positions", () => {
         if (order === "before") {
           held.open();
           await firstTick;
+          // ENG-FENCE: the stale claim reached PostgreSQL after the successor opened; refused.
+          expect(await durableBreaches()).toEqual([]);
+          expect((await durableEffects()).status).toBe("ACTIVE");
         }
         await second.emit(tick("1.08000"));
         await second.emit(tick("1.07999"));
@@ -463,6 +516,7 @@ describe("ENG-GATE crash and restart with open positions", () => {
 
         const claimed = await durableBreaches();
         expect(claimed).toHaveLength(1);
+        expect(second.claimAttempts).toHaveLength(1);
         expect(claimed[0]).toMatchObject({ rule_type: "RISK-CH-DL-005", status: "CLAIMED" });
         expect(claimed[0]!.equity).toBe("98000");
         expect((await durableEffects()).status).toBe("BREACH_PROCESSING");
@@ -481,9 +535,11 @@ describe("ENG-GATE crash and restart with open positions", () => {
     20_000,
   );
 
-  describe("protective close in flight", () => {
+  describe("trading writes in flight", () => {
+    let userId: string;
+
     beforeEach(async () => {
-      const userId = randomUUID();
+      userId = randomUUID();
       accountId = randomUUID();
       await db.client.query(
         "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,996202,$2,$2,'ACTIVE',$3,$3)",
@@ -506,8 +562,8 @@ describe("ENG-GATE crash and restart with open positions", () => {
       );
     });
 
-    async function openProtectedLot(): Promise<string> {
-      const order = await new PostgresOrderPersistence(db.client).createOrReplay({
+    async function acceptedMarketOrder() {
+      return new PostgresOrderPersistence(db.client).createOrReplay({
         id: randomUUID(),
         command: {
           accountId,
@@ -524,10 +580,12 @@ describe("ENG-GATE crash and restart with open positions", () => {
         status: "ACCEPTED",
         createdAt: NOW,
       });
-      const positionId = randomUUID();
-      await new PostgresExecutionPersistence(db.client).persistOpeningExecution({
+    }
+
+    function openingExecution(orderId: string, positionId: string) {
+      return {
         accountId,
-        orderId: order.order.id,
+        orderId,
         expectedOrderStatus: "ACCEPTED",
         executionId: randomUUID(),
         positionId,
@@ -547,7 +605,15 @@ describe("ENG-GATE crash and restart with open positions", () => {
         executedAt: NOW,
         requiredMargin: "100",
         policy: { maxOpenPositions: null, hedgingRestricted: false },
-      });
+      } satisfies Parameters<PostgresExecutionPersistence["persistOpeningExecution"]>[0];
+    }
+
+    async function openProtectedLot(): Promise<string> {
+      const order = await acceptedMarketOrder();
+      const positionId = randomUUID();
+      await new PostgresExecutionPersistence(db.client).persistOpeningExecution(
+        openingExecution(order.order.id, positionId),
+      );
       await db.client.query(
         "UPDATE positions SET stop_loss=1.09500,take_profit=1.12000,version=version+1 WHERE id=$1",
         [positionId],
@@ -569,7 +635,7 @@ describe("ENG-GATE crash and restart with open positions", () => {
       return rows[0]!;
     }
 
-    it("crash while an SL close is in flight: the obligation survives, the successor closes once and the old close is an idempotent replay", async () => {
+    it("crash while an SL close is in flight: the obligation survives, the successor closes once and the old close is refused by the tenure fence", async () => {
       const positionId = await openProtectedLot();
       const held = gate();
       const first = engine({ closeGate: held.opened });
@@ -605,7 +671,8 @@ describe("ENG-GATE crash and restart with open positions", () => {
         });
         expect(second.runtime.hotState!.requireAccount(accountId).positions).toEqual([]);
 
-        // The crashed instance's held close now reaches PostgreSQL with the same close identity.
+        // The crashed instance's held close now reaches PostgreSQL with the same close identity;
+        // the tenure fence refuses it before its idempotency replay is even read.
         held.open();
         await firstTick;
         const closeIdentity = `protection:${positionId}:1:STOP_LOSS`;
@@ -623,6 +690,130 @@ describe("ENG-GATE crash and restart with open positions", () => {
       } finally {
         held.open();
         await firstTick;
+        await second.runtime.stop();
+        await first.runtime.stop();
+      }
+    });
+
+    // ENG-FENCE: writes the crashed instance had already admitted reach PostgreSQL only after the
+    // successor hydrated. Each must be refused, so the successor's memory matches the database.
+
+    it("crash while a fill is in flight, old fill arriving after the successor hydrated: the stale fill is refused and no position exists that the successor cannot see", async () => {
+      const order = await acceptedMarketOrder();
+      const first = engine();
+      const second = engine();
+      try {
+        await first.start();
+        await crash(first);
+        await second.runtime.start();
+        const hydrated = hotView(second);
+        expect(hydrated.positions).toEqual([]);
+
+        const staleFill = await new PostgresExecutionPersistence(first.database)
+          .persistOpeningExecution(openingExecution(order.order.id, randomUUID()))
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+
+        expect(tenureFenced(staleFill)).toBe(true);
+        const { rows } = await db.client.query<{ positions: string; status: string }>(
+          `SELECT (SELECT count(*)::text FROM positions WHERE trading_account_id=$1) AS positions,
+                  (SELECT status FROM orders WHERE id=$2) AS status`,
+          [accountId, order.order.id],
+        );
+        expect(rows[0]).toEqual({ positions: "0", status: "ACCEPTED" });
+        expect(hotView(second)).toEqual(hydrated);
+      } finally {
+        await second.runtime.stop();
+        await first.runtime.stop();
+      }
+    });
+
+    it("crash while a manual close is in flight, old close arriving after the successor hydrated: the stale close is refused and the successor still holds the open position", async () => {
+      const positionId = await openProtectedLot();
+      const held = gate();
+      const first = engine({ closeGate: held.opened });
+      const second = engine();
+      let staleClose: Promise<unknown> = Promise.resolve();
+      try {
+        await first.start();
+        staleClose = first.closes
+          .close({
+            accountId,
+            positionId,
+            clientCommandId: "stale-manual-close",
+            volume: "1",
+            reason: "MANUAL",
+          })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        await waitFor(
+          () => first.closePersistence.attempts.length === 1,
+          "the manual close to reach persistence",
+        );
+        const before = await financialCounts(positionId);
+
+        await crash(first);
+        await second.runtime.start();
+        const hydrated = hotView(second);
+        expect(hydrated.positions.map((position) => position.id)).toEqual([positionId]);
+
+        held.open();
+        expect(tenureFenced(await staleClose)).toBe(true);
+        expect(await financialCounts(positionId)).toEqual(before);
+        expect((await financialCounts(positionId))["position_status"]).toBe("OPEN");
+        expect(hotView(second)).toEqual(hydrated);
+      } finally {
+        held.open();
+        await staleClose;
+        await second.runtime.stop();
+        await first.runtime.stop();
+      }
+    });
+
+    it("crash while a protection modify is in flight, old modify arriving after the successor hydrated: the stale stop-loss change is refused and the successor watches the stored level", async () => {
+      const positionId = await openProtectedLot();
+      const first = engine();
+      const second = engine();
+      try {
+        await first.start();
+        await crash(first);
+        await second.runtime.start();
+        const hydrated = hotView(second);
+        const storedProtection = async () =>
+          (
+            await db.client.query<{ stop_loss: string; version: string }>(
+              "SELECT stop_loss::text AS stop_loss, version::text AS version FROM positions WHERE id=$1",
+              [positionId],
+            )
+          ).rows[0];
+        const before = await storedProtection();
+        expect(before?.stop_loss).toBe("1.09500000");
+
+        const staleModify = await new PostgresProtectionModification(first.database)
+          .modify(
+            {
+              accountId,
+              userId,
+              positionId,
+              clientCommandId: "stale-protection-modify",
+              stopLoss: "1.09800",
+            },
+            () => "1.10000",
+            NOW,
+          )
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+
+        expect(tenureFenced(staleModify)).toBe(true);
+        expect(await storedProtection()).toEqual(before);
+        expect(hotView(second)).toEqual(hydrated);
+      } finally {
         await second.runtime.stop();
         await first.runtime.stop();
       }

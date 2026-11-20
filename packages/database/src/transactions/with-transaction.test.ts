@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { withTransaction } from "./with-transaction.js";
+import { registerTransactionFence, withTransaction } from "./with-transaction.js";
 
 describe("withTransaction", () => {
   it("retries an opted-in replay-safe transaction after a deadlock", async () => {
@@ -81,5 +81,117 @@ describe("withTransaction", () => {
       ["SELECT set_config('statement_timeout', $1, true)", ["15000ms"]],
       ["COMMIT"],
     ]);
+  });
+});
+
+describe("registerTransactionFence", () => {
+  function recordingPool() {
+    const queries: string[] = [];
+    const release = vi.fn();
+    const pool = {
+      connect: vi.fn(() =>
+        Promise.resolve({
+          query: vi.fn((sql: string) => {
+            queries.push(sql);
+            return Promise.resolve({ rows: [], rowCount: 0 });
+          }),
+          release,
+        }),
+      ),
+    } as unknown as Pool;
+    return { pool, queries, release };
+  }
+
+  it("runs a registered fence after BEGIN and the timeouts, before the operation's first query", async () => {
+    const { pool, queries } = recordingPool();
+    registerTransactionFence(pool, async (transaction) => {
+      await transaction.query("FENCE", []);
+    });
+
+    await withTransaction(
+      pool,
+      async (transaction) => {
+        await transaction.query("WRITE", []);
+        await transaction.query("WRITE AGAIN", []);
+      },
+      { lockTimeoutMilliseconds: 2_000 },
+    );
+
+    expect(queries).toEqual([
+      "BEGIN",
+      "SELECT set_config('lock_timeout', $1, true)",
+      "FENCE",
+      "WRITE",
+      "WRITE AGAIN",
+      "COMMIT",
+    ]);
+  });
+
+  it("runs the fence after a leading SET TRANSACTION, which must be the first query", async () => {
+    const { pool, queries } = recordingPool();
+    registerTransactionFence(pool, async (transaction) => {
+      await transaction.query("FENCE", []);
+    });
+
+    await withTransaction(pool, async (transaction) => {
+      await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
+      await transaction.query("READ", []);
+    });
+
+    expect(queries).toEqual([
+      "BEGIN",
+      "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      "FENCE",
+      "READ",
+      "COMMIT",
+    ]);
+  });
+
+  it("a refused fence runs none of the operation's queries, rolls back and is never retried", async () => {
+    const { pool, queries, release } = recordingPool();
+    const refusal = Object.assign(new Error("fenced"), { code: "ENGINE_TENURE_FENCED" });
+    const fence = vi.fn(() => Promise.reject(refusal));
+    registerTransactionFence(pool, fence);
+
+    await expect(
+      withTransaction(pool, (transaction) => transaction.query("WRITE", []), {
+        maximumAttempts: 3,
+        initialRetryDelayMilliseconds: 1,
+      }),
+    ).rejects.toBe(refusal);
+
+    expect(fence).toHaveBeenCalledTimes(1);
+    expect(queries).toEqual(["BEGIN", "ROLLBACK"]);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused fence still rolls back when the operation swallows the error", async () => {
+    const { pool, queries } = recordingPool();
+    const refusal = Object.assign(new Error("fenced"), { code: "ENGINE_TENURE_FENCED" });
+    registerTransactionFence(pool, () => Promise.reject(refusal));
+
+    await expect(
+      withTransaction(pool, async (transaction) => {
+        await transaction.query("WRITE", []).catch(() => undefined);
+        return "swallowed";
+      }),
+    ).rejects.toBe(refusal);
+
+    expect(queries).toEqual(["BEGIN", "ROLLBACK"]);
+  });
+
+  it("a pool without a fence is unchanged, and a pool's fence cannot be silently replaced", async () => {
+    const fenced = recordingPool();
+    const plain = recordingPool();
+    const fence = vi.fn(() => Promise.resolve());
+    registerTransactionFence(fenced.pool, fence);
+
+    await withTransaction(plain.pool, (transaction) => transaction.query("WRITE", []));
+
+    expect(plain.queries).toEqual(["BEGIN", "WRITE", "COMMIT"]);
+    expect(fence).not.toHaveBeenCalled();
+    expect(() => registerTransactionFence(fenced.pool, () => Promise.resolve())).toThrow(
+      "already has a transaction fence",
+    );
   });
 });

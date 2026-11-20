@@ -107,7 +107,7 @@ CMD ["node", "dist/migrations/cli.js"]
 # matches the managed PostgreSQL 17 (D-16). `age` encrypts to public keys only: the private
 # identity never exists on the server. uid 1000 equals the API's `node` user, which owns the KYC
 # volume (mode 0700) that this service mounts read-only.
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS backup
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS backup
 RUN apk add --no-cache \
       bash=5.3.9-r1 \
       coreutils=9.11-r0 \

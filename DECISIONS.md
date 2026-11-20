@@ -790,3 +790,14 @@ Founder decision (2026-11-19, question dialog, fourteenth session), for row F-04
 - When a sanctions or PEP match in force (D-90, D-91) blocks the creation or activation of a trader's funded account, the trader sees a neutral code and text (`FUNDED_COMPLIANCE_REVIEW`, "on hold pending a review, contact support"). The message never says that sanctions or PEP screening flagged the person. The money stays held and nothing is activated. Admins still see the match and its state.
 
 None of this grants deployment authority.
+
+## D-93 Plain-text sign-up names stop now; erasure blanks all staff free text; admin 2FA binding is strict; trading screen poll (2026-11-20)
+
+Founder decisions (2026-11-20, question dialog, fifteenth session), for rows of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md). GitHub Actions minutes are still out (asked again today; D-88, D-89).
+
+- Row DB-02B: the app stops writing plain-text sign-up names now, through its own forward-only migration (the plain-text columns are emptied and kept only as the erasure marker), instead of dropping the columns inside DB-BASELINE. D-80 is unchanged: the baseline still equals the old chain.
+- Row ERASURE-GAPS: erasure of a data subject blanks staff free text in `challenge_reviews` (notes and reason) and scrubs that person's own cleared and confirmed risk flags (free text and signal hashes replaced by a marker; type, score, ids, amounts and status kept). Flags that only name the person as a related user are not changed.
+- Row S-15C: binding each admin two-factor secret to its admin is strict at once. The API refuses to start until the rewrap command has converted every stored secret; no release reads both formats. Rolling back to an older image after the rewrap is not supported (nothing is deployed yet).
+- Row PERF-3B: after the Engine sends a balance update when a position closes, the trading screen polls every 30 seconds while only positions are open, and keeps 10 seconds while a pending, accepted or triggered order is loaded.
+
+None of this grants deployment authority.

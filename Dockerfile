@@ -145,7 +145,7 @@ RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \
     && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
       --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.6 --output /out/caddy
 
-FROM caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f AS edge
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS edge
 # Non-root. The rebuilt binary carries no file capability (no-new-privileges would ignore it);
 # compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
 COPY --from=caddy-build /out/caddy /usr/bin/caddy
